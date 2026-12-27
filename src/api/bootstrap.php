@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/database.php';
+
 /*
  * Shared HTTP, database, session and account-token helpers.
  * Keep this file server-side only; it is never included by browser JavaScript.
@@ -43,27 +45,9 @@ function api_db(): PDO
         return $db;
     }
 
-    $host = getenv('TARIQI_DB_HOST') ?: 'localhost';
-    $port = getenv('TARIQI_DB_PORT') ?: '3306';
-    $name = getenv('TARIQI_DB_NAME') ?: 'transit_db';
-    $user = getenv('TARIQI_DB_USER') ?: 'root';
-    $pass = getenv('TARIQI_DB_PASS');
-    if ($pass === false) {
-        $pass = '';
-    }
-
     try {
-        $db = new PDO(
-            'mysql:host=' . $host . ';port=' . $port . ';dbname=' . $name . ';charset=utf8mb4',
-            $user,
-            $pass,
-            [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => false,
-            ]
-        );
-    } catch (PDOException $e) {
+        $db = tariki_db_connect();
+    } catch (Throwable $e) {
         error_log('Tariqi database connection failed: ' . $e->getMessage());
         api_error(500, 'تعذر الاتصال بقاعدة البيانات. راجع إعدادات الخادم.');
     }
@@ -154,7 +138,7 @@ function api_set_staff_session(array $staff): void
 function api_public_user(PDO $db, array $customer): array
 {
     $wilaya = '';
-    $q = $db->prepare('SELECT city FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
+    $q = api_prepare($db, 'SELECT city FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
     $q->execute([(int)$customer['customer_id']]);
     $wilaya = (string)($q->fetchColumn() ?: '');
     return [
@@ -191,7 +175,7 @@ function api_require_customer(PDO $db): array
     if (empty($_SESSION['customer_id'])) {
         api_error(401, 'سجّل الدخول أولاً.');
     }
-    $q = $db->prepare('SELECT * FROM customers WHERE customer_id=? LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? LIMIT 1');
     $q->execute([(int)$_SESSION['customer_id']]);
     $customer = $q->fetch();
     $fingerprint = $_SESSION['customer_password_fingerprint'] ?? '';
@@ -213,7 +197,7 @@ function api_optional_customer(PDO $db): ?array
     if (empty($_SESSION['customer_id'])) {
         return null;
     }
-    $q = $db->prepare('SELECT * FROM customers WHERE customer_id=? LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? LIMIT 1');
     $q->execute([(int)$_SESSION['customer_id']]);
     $customer = $q->fetch();
     $fingerprint = $_SESSION['customer_password_fingerprint'] ?? '';
@@ -235,7 +219,7 @@ function api_require_agency(PDO $db): array
     if (empty($_SESSION['agency_id'])) {
         api_error(401, 'سجّل الدخول إلى الوكالة أولاً.');
     }
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'SELECT a.*, x.password_hash FROM agencies a ' .
         'JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? LIMIT 1'
     );
@@ -260,7 +244,7 @@ function api_optional_agency(PDO $db): ?array
     if (empty($_SESSION['agency_id'])) {
         return null;
     }
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'SELECT a.*, x.password_hash FROM agencies a ' .
         'JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? LIMIT 1'
     );
@@ -283,7 +267,7 @@ function api_optional_staff(PDO $db): ?array
     if (empty($_SESSION['staff_id'])) {
         return null;
     }
-    $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE LIMIT 1');
     $q->execute([(string)$_SESSION['staff_id']]);
     $staff = $q->fetch();
     $fingerprint = $_SESSION['staff_password_fingerprint'] ?? '';
@@ -302,7 +286,7 @@ function api_require_staff(PDO $db): array
     if (empty($_SESSION['staff_id'])) {
         api_error(401, 'سجّل الدخول أولاً.');
     }
-    $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE LIMIT 1');
     $q->execute([(string)$_SESSION['staff_id']]);
     $staff = $q->fetch();
     $fingerprint = $_SESSION['staff_password_fingerprint'] ?? '';
@@ -351,13 +335,13 @@ function api_issue_token(PDO $db, string $accountType, string $accountId, string
     if (!in_array($accountType, ['customer', 'agency', 'staff'], true) || !in_array($purpose, ['activation', 'recovery'], true)) {
         throw new InvalidArgumentException('Invalid token type.');
     }
-    $db->prepare(
+    api_prepare($db,
         'UPDATE account_activation_tokens SET used_at=NOW() ' .
         'WHERE account_type=? AND account_id=? AND purpose=? AND used_at IS NULL'
     )->execute([$accountType, $accountId, $purpose]);
     $raw = api_random_token($purpose === 'activation' ? 32 : 16);
     $expires = date('Y-m-d H:i:s', time() + $ttlSeconds);
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'INSERT INTO account_activation_tokens(token_hash,account_type,account_id,purpose,expires_at) VALUES(?,?,?,?,?)'
     );
     $q->execute([hash('sha256', $raw), $accountType, $accountId, $purpose, $expires]);
@@ -367,17 +351,17 @@ function api_issue_token(PDO $db, string $accountType, string $accountId, string
 function api_revoke_tokens(PDO $db, string $accountType, string $accountId, ?string $purpose = null): void
 {
     if ($purpose === null) {
-        $q = $db->prepare('UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND used_at IS NULL');
+        $q = api_prepare($db, 'UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND used_at IS NULL');
         $q->execute([$accountType, $accountId]);
     } else {
-        $q = $db->prepare('UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND purpose=? AND used_at IS NULL');
+        $q = api_prepare($db, 'UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND purpose=? AND used_at IS NULL');
         $q->execute([$accountType, $accountId, $purpose]);
     }
 }
 
 function api_token_account(PDO $db, mixed $token, string $purpose): ?array
 {
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'SELECT account_type,account_id,purpose,expires_at,used_at FROM account_activation_tokens ' .
         'WHERE token_hash=? AND purpose=? LIMIT 1'
     );
@@ -394,7 +378,7 @@ function api_consume_token(PDO $db, string $accountType, string $accountId, stri
     $hash = api_token_hash($token);
     $db->beginTransaction();
     try {
-        $q = $db->prepare(
+        $q = api_prepare($db,
             'SELECT * FROM account_activation_tokens ' .
             'WHERE token_hash=? AND account_type=? AND account_id=? AND purpose=? FOR UPDATE'
         );
@@ -405,7 +389,7 @@ function api_consume_token(PDO $db, string $accountType, string $accountId, stri
             $db->rollBack();
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
-        $update = $db->prepare('UPDATE account_activation_tokens SET used_at=NOW() WHERE token_hash=? AND used_at IS NULL');
+        $update = api_prepare($db, 'UPDATE account_activation_tokens SET used_at=NOW() WHERE token_hash=? AND used_at IS NULL');
         $update->execute([$hash]);
         if ($update->rowCount() !== 1) {
             $db->rollBack();
@@ -448,24 +432,24 @@ function api_rate_limit(string $action, string $identity, int $maxAttempts = 5, 
         $db = api_db();
         $bucket = hash('sha256', $action . '|' . api_email($identity));
         $db->beginTransaction();
-        $q = $db->prepare('SELECT attempts,window_start FROM api_rate_limits WHERE bucket=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT attempts,window_start FROM api_rate_limits WHERE bucket=? FOR UPDATE');
         $q->execute([$bucket]);
         $row = $q->fetch();
         $now = time();
         if (!$row) {
-            $insert = $db->prepare('INSERT INTO api_rate_limits(bucket,attempts,window_start) VALUES(?,1,?)');
+            $insert = api_prepare($db, 'INSERT INTO api_rate_limits(bucket,attempts,window_start) VALUES(?,1,?)');
             $insert->execute([$bucket, date('Y-m-d H:i:s', $now)]);
         } else {
             $started = strtotime((string)$row['window_start']);
             if ($started === false || $now - $started >= $windowSeconds) {
-                $update = $db->prepare('UPDATE api_rate_limits SET attempts=1,window_start=? WHERE bucket=?');
+                $update = api_prepare($db, 'UPDATE api_rate_limits SET attempts=1,window_start=? WHERE bucket=?');
                 $update->execute([date('Y-m-d H:i:s', $now), $bucket]);
             } else {
                 if ((int)$row['attempts'] >= $maxAttempts) {
                     $db->rollBack();
                     api_error(429, 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.');
                 }
-                $update = $db->prepare('UPDATE api_rate_limits SET attempts=attempts+1 WHERE bucket=?');
+                $update = api_prepare($db, 'UPDATE api_rate_limits SET attempts=attempts+1 WHERE bucket=?');
                 $update->execute([$bucket]);
             }
         }
@@ -482,7 +466,7 @@ function api_rate_limit(string $action, string $identity, int $maxAttempts = 5, 
 
 function api_management_payload(PDO $db, string $key, mixed $default = null): mixed
 {
-    $q = $db->prepare('SELECT payload FROM management_records WHERE record_key=?');
+    $q = api_prepare($db, 'SELECT payload FROM management_records WHERE record_key=?');
     $q->execute([$key]);
     $raw = $q->fetchColumn();
     if ($raw === false) {
@@ -494,9 +478,9 @@ function api_management_payload(PDO $db, string $key, mixed $default = null): mi
 
 function api_save_management_payload(PDO $db, string $key, mixed $value): void
 {
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'INSERT INTO management_records(record_key,payload) VALUES(?,?) ' .
-        'ON DUPLICATE KEY UPDATE payload=VALUES(payload)'
+        'ON CONFLICT (record_key) DO UPDATE SET payload=EXCLUDED.payload,updated_at=CURRENT_TIMESTAMP'
     );
     $q->execute([$key, json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
 }

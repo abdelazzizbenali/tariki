@@ -20,8 +20,8 @@ if ($method === 'POST') {
         }
         try {
             $db->beginTransaction();
-            $db->prepare("INSERT IGNORE INTO management_records(record_key,payload) VALUES('complaints','[]')")->execute();
-            $q = $db->prepare("SELECT payload FROM management_records WHERE record_key='complaints' FOR UPDATE");
+            api_prepare($db, "INSERT INTO management_records(record_key,payload) VALUES('complaints','[]') ON CONFLICT DO NOTHING")->execute();
+            $q = api_prepare($db, "SELECT payload FROM management_records WHERE record_key='complaints' FOR UPDATE");
             $q->execute();
             $rows = json_decode((string)$q->fetchColumn(), true);
             if (!is_array($rows)) {
@@ -56,7 +56,7 @@ if ($method === 'POST') {
     try {
         $db->beginTransaction();
         // Lock the owned row so two cancellation requests cannot both refund it.
-        $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE booking_ref=? AND customer_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE booking_ref=? AND customer_id=? FOR UPDATE');
         $q->execute([$ref, (int)$customer['customer_id']]);
         $raw = $q->fetchColumn();
         if (!$raw) {
@@ -115,7 +115,7 @@ if ($method === 'POST') {
             'refundAmount' => $refundAmount,
             'refundStatus' => $paid ? 'pending' : 'not_applicable',
         ];
-        $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=? AND customer_id=?')
+        api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=? AND customer_id=?')
             ->execute([
                 json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 $ref,
@@ -152,7 +152,7 @@ $agencies = array_map(fn(array $row) => [
 ], $agencies);
 $rules = $db->query(
     "SELECT r.details_json FROM agency_trip_rules r JOIN agencies a ON a.agency_id=r.agency_id " .
-    "WHERE r.active=1 AND a.status='approved'"
+    "WHERE r.active=TRUE AND a.status='approved'"
 )->fetchAll();
 $ruleFields = ['id', 'agencyId', 'operator', 'type', 'from', 'to', 'depart', 'price', 'seats', 'days', 'active', 'className', 'validFrom', 'validUntil'];
 $rules = array_values(array_filter(array_map(function (array $row) use ($ruleFields) {
@@ -214,7 +214,7 @@ $seatOccupancy = array_values(array_map(function (array $entry) {
 $own = [];
 $complaints = [];
 if ($customer) {
-    $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
+    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
     $q->execute([(int)$customer['customer_id']]);
     $own = array_values(array_filter(array_map(fn(array $row) => json_decode((string)$row['booking_json'], true), $q->fetchAll()), 'is_array'));
     $allComplaints = api_management_payload($db, 'complaints', []);
