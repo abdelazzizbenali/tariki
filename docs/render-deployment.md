@@ -2,11 +2,13 @@
 
 The root `render.yaml` is a Docker Blueprint for the application and its database. It tracks `main`, not the feature branch.
 
+The repository-root `index.html` is the main entry point. Other pages are HTML files directly inside `customer/`, `agency/`, `station/`, and `admin/`. The Dockerfile copies only `index.html`, `404.html`, `api/`, those four section folders, and `shared/` into `/var/www/html`; `src/`, `config/`, `database/`, and `scripts/` remain outside the public web root.
+
 ## Services and plans
 
 | Service | Configuration |
 | --- | --- |
-| `tariki` | Public PHP 8.3/Apache web service, free plan, branch `main`, document root `public/` |
+| `tariki` | Public PHP 8.3/Apache web service, free plan, branch `main`, clean `/var/www/html` document root built from the root browser files |
 | `tariki-mysql` | Private MySQL 8 Docker service, paid `1c-2g` plan, branch `main`, 10 GB persistent disk mounted at `/var/lib/mysql` |
 
 Both services use the `oregon` region so they can communicate over Render's private network. Render requires a paid private-service plan for a persistent disk; the MySQL compute and disk can incur charges. Review the plan and billing settings before approving the Blueprint. Free web services can send private-network requests to the paid database, but they spin down after inactivity and do not provide Render Shell or one-off jobs.
@@ -100,10 +102,11 @@ Email is optional. To enable it, add the three optional variables above to the w
 
 After deployment and database initialization, check:
 
-- `/customer/pages/home/`
-- `/customer/pages/login/`
-- `/admin/pages/dashboard/`
-- `/station/pages/scan/`
+- `/`
+- `/customer/home.html`
+- `/customer/login.html`
+- `/admin/dashboard.html`
+- `/station/scan.html`
 - `/api/network.php` (the response depends on the initialized database)
 
 The free web plan is suitable for evaluation but may sleep or restart. Choose a paid web plan deliberately for a production service. Render logs and the PHP error log are the first places to inspect if the service returns 500 or 502.

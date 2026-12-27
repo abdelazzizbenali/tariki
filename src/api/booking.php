@@ -23,7 +23,7 @@ function booking_fail(int $status, string $message, string $code = 'booking_erro
 
 function booking_cities(): array
 {
-    // Keep server-side distance calculations aligned with public/shared/js/data.js.
+    // Keep server-side distance calculations aligned with shared/js/data.js.
     return [
         'alger' => [36.7538, 3.0588], 'oran' => [35.6971, -0.6308],
         'constantine' => [36.3650, 6.6147], 'annaba' => [36.9000, 7.7667],

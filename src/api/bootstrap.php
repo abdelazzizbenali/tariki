@@ -436,7 +436,7 @@ function api_account_link(string $accountType, string $email, string $token, str
             $base = ($https ? 'https' : 'http') . '://' . $host;
         }
     }
-    $path = 'customer/pages/login/?' . $query;
+    $path = 'customer/login.html?' . $query;
     return $base !== '' ? rtrim($base, '/') . '/' . $path : $path;
 }
 
