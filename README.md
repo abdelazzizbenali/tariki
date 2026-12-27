@@ -15,6 +15,7 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 
 ```text
 .
+├── .htaccess                       # Apache access and security rules
 ├── index.html                      # Main entry point; redirects to customer/home.html
 ├── 404.html                        # Conventional error page
 ├── api/                            # Thin public PHP HTTP entry points
@@ -73,7 +74,7 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 
 For example, the customer home page is `customer/home.html`, and its public URL is `/customer/home.html`. The section `index.html` files are only redirects to their main pages.
 
-**What to deploy:** use `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. Keep `src/`, `database/`, `scripts/`, and `docs/` outside the public web root. Do not serve the whole repository with a generic static server.
+**What to deploy:** use `.htaccess` (for Apache), `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. Keep `src/`, `database/`, `scripts/`, and `docs/` outside the public web root. Do not serve the whole repository with a generic static server. The supplied `.htaccess` assumes Apache with `mod_rewrite` and domain-root hosting.
 
 ## 2. Requirements
 
@@ -170,7 +171,7 @@ Then open:
 | Station ticket scanner | `http://localhost:8000/station/scan.html` |
 | Administration dashboard | `http://localhost:8000/admin/dashboard.html` |
 
-The root URL `/` redirects to `customer/home.html`. The section index files redirect to their main pages. For a deployed server, configure Apache/Nginx with the same clean web root and route `.php` requests to PHP. Do not use `php -S … -t .` or a generic static server on the repository root: that would expose `src/`, `database/`, and other server-side files.
+The root URL `/` redirects to `customer/home.html`. The section index files redirect to their main pages. For a deployed server, configure Apache/Nginx with the same clean web root and route `.php` requests to PHP. For Apache, place `.htaccess` at that web root; for Nginx, apply equivalent access rules in the server configuration. Do not use `php -S … -t .` or a generic static server on the repository root: that would expose `src/`, `database/`, and other server-side files.
 
 ## 6. Create the first administrator
 
