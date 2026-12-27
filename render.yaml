@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: tariki
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      # The private MySQL service supplies the connection details.
+      - key: TARIQI_DB_HOST
+        fromService:
+          name: tariki-mysql
+          type: pserv
+          property: host
+      # MySQL listens on 3306; this is not the web service's HTTP port.
+      - key: TARIQI_DB_PORT
+        value: "3306"
+      - key: TARIQI_DB_NAME
+        fromService:
+          name: tariki-mysql
+          type: pserv
+          envVarKey: MYSQL_DATABASE
+      - key: TARIQI_DB_USER
+        fromService:
+          name: tariki-mysql
+          type: pserv
+          envVarKey: MYSQL_USER
+      - key: TARIQI_DB_PASS
+        fromService:
+          name: tariki-mysql
+          type: pserv
+          envVarKey: MYSQL_PASSWORD
+      - key: TARIQI_PUBLIC_URL
+        value: "https://tariki.onrender.com"
+
+  - type: pserv
+    name: tariki-mysql
+    runtime: docker
+    plan: 1c-2g
+    region: oregon
+    branch: main
+    # Do not redeploy the database on every web-service commit.
+    autoDeploy: false
+    dockerfilePath: ./docker/mysql/Dockerfile
+    dockerContext: .
+    disk:
+      name: tariki-mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: transit_db
+      - key: MYSQL_USER
+        value: tariki
+      - key: MYSQL_PASSWORD
+        generateValue: true
+        sync: false
+      - key: MYSQL_ROOT_PASSWORD
+        generateValue: true
+        sync: false

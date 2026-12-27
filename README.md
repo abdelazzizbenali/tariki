@@ -16,6 +16,9 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 ```text
 .
 ├── .htaccess                       # Apache access and security rules
+├── .dockerignore                   # Docker build exclusions
+├── Dockerfile                      # PHP 8.3/Apache web image
+├── render.yaml                     # Render web + private MySQL Blueprint
 ├── index.html                      # Main entry point; redirects to customer/home.html
 ├── 404.html                        # Conventional error page
 ├── api/                            # Thin public PHP HTTP entry points
@@ -66,6 +69,11 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 │   └── modular/                    # Ordered installation files
 ├── scripts/
 │   └── bootstrap-admin.php         # CLI-only first-administrator setup
+├── docker/
+│   ├── apache-entrypoint.sh        # Render PORT/Apache startup
+│   └── mysql/
+│       ├── Dockerfile              # Private MySQL image
+│       └── config/user.cnf         # Private-network listener
 ├── docs/
 │   ├── customer-app.md
 │   └── authentication-contract.md
@@ -74,7 +82,7 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 
 For example, the customer home page is `customer/home.html`, and its public URL is `/customer/home.html`. The section `index.html` files are only redirects to their main pages.
 
-**What to deploy:** use `.htaccess` (for Apache), `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. Keep `src/`, `database/`, `scripts/`, and `docs/` outside the public web root. Do not serve the whole repository with a generic static server. The supplied `.htaccess` assumes Apache with `mod_rewrite` and domain-root hosting.
+**What to deploy:** use `.htaccess` (for Apache), `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. Keep `src/`, `database/`, `scripts/`, and `docs/` outside the public web root. Do not serve the whole repository with a generic static server. The supplied `.htaccess` assumes Apache with `mod_rewrite` and domain-root hosting. For Render, use the root `render.yaml` Blueprint and its `Dockerfile`; see the Render notes below.
 
 ## 2. Requirements
 
@@ -172,6 +180,19 @@ Then open:
 | Administration dashboard | `http://localhost:8000/admin/dashboard.html` |
 
 The root URL `/` redirects to `customer/home.html`. The section index files redirect to their main pages. For a deployed server, configure Apache/Nginx with the same clean web root and route `.php` requests to PHP. For Apache, place `.htaccess` at that web root; for Nginx, apply equivalent access rules in the server configuration. Do not use `php -S … -t .` or a generic static server on the repository root: that would expose `src/`, `database/`, and other server-side files.
+
+### Render deployment
+
+The root `render.yaml` defines two services:
+
+- `tariki`: a free Docker web service using PHP 8.3/Apache.
+- `tariki-mysql`: a private Docker MySQL service using the paid `1c-2g` plan with a 10 GB persistent disk.
+
+Both services use the Oregon region and track `main`. Review the paid plan and disk charges before approving the Blueprint. Render generates the MySQL passwords; do not commit them to Git.
+
+The Blueprint does **not** import SQL or create an administrator automatically. Choose one database installation path from section 3 and import it through your database administration method; do not combine the modular and full dumps. After deployment, set `TARIQI_PUBLIC_URL` to the web service's actual public URL if it differs from `https://tariki.onrender.com`.
+
+The web image copies `src/` to `/var/www/app` and sets `TARIQI_APP_ROOT`, while public files are served from `/var/www/html`. The MySQL image keeps the SQL files under `/opt/tariki/database` for manual import but does not execute them. Free web services can sleep after inactivity; choose a paid web plan deliberately for production.
 
 ## 6. Create the first administrator
 
