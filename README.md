@@ -70,10 +70,7 @@ The repository-root `index.html` is the main entry point. Other pages are ordina
 ├── scripts/
 │   └── bootstrap-admin.php         # CLI-only first-administrator setup
 ├── docker/
-│   ├── apache-entrypoint.sh        # Render PORT/Apache startup
-│   └── mysql/
-│       ├── Dockerfile              # Private MySQL image
-│       └── config/user.cnf         # Private-network listener
+│   └── apache-entrypoint.sh        # Render PORT/Apache startup
 ├── docs/
 │   ├── customer-app.md
 │   └── authentication-contract.md
@@ -183,16 +180,23 @@ The root URL `/` redirects to `customer/home.html`. The section index files redi
 
 ### Render deployment
 
-The root `render.yaml` defines two services:
+The root `render.yaml` defines one free Docker web service, `tariki`, using PHP 8.3/Apache in the Oregon region and tracking `main`. It does **not** create or manage a database service or disk.
 
-- `tariki`: a free Docker web service using PHP 8.3/Apache.
-- `tariki-mysql`: a private Docker MySQL service using the paid `1c-2g` plan with a 10 GB persistent disk.
+Before deploying, add your existing MySQL credentials in Render's **Environment** page:
 
-Both services use the Oregon region and track `main`. Review the paid plan and disk charges before approving the Blueprint. Render generates the MySQL passwords; do not commit them to Git.
+```text
+TARIQI_DB_HOST=your_database_host
+TARIQI_DB_PORT=your_database_port
+TARIQI_DB_NAME=your_database_name
+TARIQI_DB_USER=your_database_user
+TARIQI_DB_PASS=your_database_password
+```
 
-The Blueprint does **not** import SQL or create an administrator automatically. Choose one database installation path from section 3 and import it through your database administration method; do not combine the modular and full dumps. After deployment, set `TARIQI_PUBLIC_URL` to the web service's actual public URL if it differs from `https://tariki.onrender.com`.
+Use the host and port supplied by your database provider. Do not commit these values or paste real credentials into Git or chat. After deployment, set `TARIQI_PUBLIC_URL` to the web service's actual public URL if it differs from `https://tariki.onrender.com`.
 
-The web image copies `src/` to `/var/www/app` and sets `TARIQI_APP_ROOT`, while public files are served from `/var/www/html`. The MySQL image keeps the SQL files under `/opt/tariki/database` for manual import but does not execute them. Free web services can sleep after inactivity; choose a paid web plan deliberately for production.
+The Blueprint does **not** import SQL or create an administrator automatically. Choose one database installation path from section 3 and import it through your database provider's administration method; do not combine the modular and full dumps.
+
+The web image copies `src/` to `/var/www/app` and sets `TARIQI_APP_ROOT`, while public files are served from `/var/www/html`. Free web services can sleep after inactivity; choose a paid web plan deliberately for production.
 
 ## 6. Create the first administrator
 
