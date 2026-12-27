@@ -72,7 +72,12 @@ The repository keeps public web entry points and browser assets below `public/`;
 │   └── bootstrap-admin.php         # CLI-only first-administrator setup
 ├── docs/
 │   ├── customer-app.md
-│   └── authentication-contract.md
+│   ├── authentication-contract.md
+│   └── render-deployment.md
+├── docker/
+│   └── apache-entrypoint.sh        # Dynamic Render port startup
+├── Dockerfile                      # PHP 8.3/Apache image
+├── render.yaml                     # Render Blueprint tracking main
 ├── composer.json                   # PHP and PHPMailer requirements
 └── README.md
 ```
@@ -175,6 +180,10 @@ Then open:
 The root URL `/` redirects to the customer home page. The app-level index files redirect to their main dashboard. PHP's built-in server is suitable for development; use Apache/Nginx with the document root set to `public/` for a deployed environment. Enable `index.html` as the directory index and route `.php` requests to PHP.
 
 Do not serve the repository root as the document root: that would expose `src/`, `database/`, `config/`, and other server-side files.
+
+### Render hosting
+
+The repository also includes `Dockerfile` and `render.yaml` for a Docker-based Render web service tracking `main`. See the [Render deployment guide](docs/render-deployment.md) for repository connection, database initialization, environment variables, and final checks. Database credentials and mail secrets must be supplied through Render's dashboard or secret-file mechanism, never committed to Git.
 
 ## 6. Create the first administrator
 
