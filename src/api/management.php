@@ -116,13 +116,12 @@ if ($action === 'recovery_request') {
     $staff = management_staff_by_email($db, $email);
     if ($staff && !empty($staff['password_hash'])) {
         try {
-            $token = api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
-            api_send_account_message($email, (string)$staff['name'], 'staff', $token['token'], 'reset');
+            api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
         } catch (Throwable $e) {
             error_log('Tariqi staff recovery failed: ' . $e->getMessage());
         }
     }
-    api_out(200, ['ok' => true, 'message' => 'إذا كان الحساب موجوداً، فسيصلك رابط الاستعادة.']);
+    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
 }
 
 $staff = api_require_staff($db);
@@ -387,13 +386,6 @@ if ($action === 'staff_account') {
         }
         error_log('Tariqi staff account save failed: ' . $e->getMessage());
         api_error(409, 'تعذر حفظ حساب الموظف. تحقق من البيانات.');
-    }
-    if ($activation) {
-        try {
-            api_send_account_message($email, $name, 'staff', $activation['token'], 'activate');
-        } catch (Throwable $e) {
-            error_log('Tariqi staff activation mail failed: ' . $e->getMessage());
-        }
     }
     api_out(200, [
         'ok' => true,
@@ -739,11 +731,6 @@ if ($action === 'agency_account') {
         }
         api_error(409, 'تعذر حفظ بريد الوكالة.');
     }
-    try {
-        api_send_account_message($email, (string)$agency['name'], 'agency', $token['token'], 'activate');
-    } catch (Throwable $e) {
-        error_log('Tariqi agency activation mail failed: ' . $e->getMessage());
-    }
     $agency['email'] = $email;
     api_out(200, [
         'ok' => true,
@@ -784,11 +771,6 @@ if ($action === 'issue_activation') {
     }
     $token = api_issue_token($db, $type, $accountId, 'activation');
     management_log($db, $staff, 'إعادة إرسال تفعيل حساب ' . $accountName);
-    try {
-        api_send_account_message($accountEmail, $accountName, $type, $token['token'], 'activate');
-    } catch (Throwable $e) {
-        error_log('Tariqi account activation mail failed: ' . $e->getMessage());
-    }
     api_out(200, [
         'ok' => true,
         'activation' => $token + ['link' => api_account_link($type, $accountEmail, $token['token'], 'activate')],

@@ -21,7 +21,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const button = form.querySelector('button[type=submit]'); button.disabled = true;
     try {
       const data = await Access.recoveryRequest(email);
-      message.textContent = data.message || 'إذا كان الحساب موجوداً، فسيصلك رابط الاستعادة.';
+      message.textContent = data.message || 'تواصل مع مدير المنصة لمساعدتك في استعادة كلمة المرور.';
       message.hidden = false;
     } catch (e) {
       message.textContent = e.message || 'تعذر إرسال الرابط. حاول مرة أخرى.'; message.hidden = false;

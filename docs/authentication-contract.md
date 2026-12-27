@@ -11,7 +11,7 @@ The browser applications are `customer/`, `agency/`, `station/`, and `admin/` at
 | `api/agency.php` | Agency-owned trip rules, cancellation/restoration, and agency booking views |
 | `api/management.php` | Administration and station data, account states, staff, settings, complaints, logs, payments, and boarding |
 
-Each public file is a thin wrapper around the corresponding file in `src/api/`. Local checkouts resolve the implementation from the repository root; the Docker image sets `TARIQI_APP_ROOT` to `/var/www/app`, outside `/var/www/html`. `bootstrap.php`, `booking.php`, and `mailer.php` are internal server files and are not public endpoints.
+Each public file is a thin wrapper around the corresponding file in `src/api/`. The wrapper resolves the implementation from the repository root by default; `TARIQI_APP_ROOT` can point to a separate implementation directory when the public files are deployed separately. `bootstrap.php` and `booking.php` are internal server files and are not public endpoints. Automatic email delivery is not bundled; activation and recovery tokens remain server-side.
 
 Requests use JSON and `credentials: 'same-origin'`. An invalid or suspended session receives `401`; the browser must not grant access from a localStorage hint.
 
