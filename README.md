@@ -75,9 +75,12 @@ The repository keeps public web entry points and browser assets below `public/`;
 │   ├── authentication-contract.md
 │   └── render-deployment.md
 ├── docker/
-│   └── apache-entrypoint.sh        # Dynamic Render port startup
+│   ├── apache-entrypoint.sh        # Dynamic Render port startup
+│   └── mysql/
+│       ├── Dockerfile              # Private MySQL 8 image
+│       └── config/user.cnf         # Private-network listener
 ├── Dockerfile                      # PHP 8.3/Apache image
-├── render.yaml                     # Render Blueprint tracking main
+├── render.yaml                     # Render web + private MySQL Blueprint
 ├── composer.json                   # PHP and PHPMailer requirements
 └── README.md
 ```
@@ -145,6 +148,9 @@ The APIs read environment variables; there are no database credentials in JavaSc
 | `TARIQI_DB_PASS` | Database password |
 | `TARIQI_PUBLIC_URL` | Public base URL used in activation and recovery emails, for example `http://localhost:8000` |
 | `TARIQI_MAIL_CONFIG` | Optional absolute path to a mail configuration file |
+| `TARIQI_SMTP_USER` | Optional Gmail address; alternative to `smtp_user` in the mail config file |
+| `TARIQI_SMTP_APP_PASSWORD` | Optional Google App Password; alternative to `smtp_app_password` |
+| `TARIQI_MAIL_FROM_NAME` | Optional sender display name |
 
 For example:
 
@@ -183,7 +189,7 @@ Do not serve the repository root as the document root: that would expose `src/`,
 
 ### Render hosting
 
-The repository also includes `Dockerfile` and `render.yaml` for a Docker-based Render web service tracking `main`. See the [Render deployment guide](docs/render-deployment.md) for repository connection, database initialization, environment variables, and final checks. Database credentials and mail secrets must be supplied through Render's dashboard or secret-file mechanism, never committed to Git.
+The repository includes `Dockerfile` and `render.yaml` for a Docker-based Render web service and a private MySQL service, both tracking `main`. The web service uses the free plan; the MySQL service uses a paid plan with a persistent disk because Render requires paid private services for disks. See the [Render deployment guide](docs/render-deployment.md) for plan costs, repository connection, database initialization, environment variables, and final checks. Database credentials and mail secrets must be supplied through Render's dashboard, never committed to Git.
 
 ## 6. Create the first administrator
 
@@ -218,7 +224,7 @@ return [
 ];
 ```
 
-`config/mail.php` is ignored by Git and is outside `public/`. You can set `TARIQI_MAIL_CONFIG` to use a different absolute path. Without a valid configuration, the APIs return a false mail result and log the failure; account operations can still complete, but the user will not receive the message. Check the PHP error log and Gmail app-password requirements when troubleshooting SMTP.
+`config/mail.php` is ignored by Git and is outside `public/`. You can set `TARIQI_MAIL_CONFIG` to use a different absolute path. On Render, instead set `TARIQI_SMTP_USER` and `TARIQI_SMTP_APP_PASSWORD` as secret environment variables in the web service's **Environment** page; `TARIQI_MAIL_FROM_NAME` is optional. No mail config file is needed in that case. Without a valid configuration, the APIs return a false mail result and log the failure; account operations can still complete, but the user will not receive the message. Check the PHP error log and Gmail app-password requirements when troubleshooting SMTP.
 
 ## 8. HTTP API map
 
@@ -262,7 +268,7 @@ Common problems:
 - **API returns HTTP 500:** check the PHP error log, database grants, and imported tables.
 - **Login redirects back to login:** verify the account status and that the requested interface matches the session role.
 - **Email links are wrong:** set `TARIQI_PUBLIC_URL` to the externally reachable public base URL.
-- **No activation/recovery email:** run `composer install`, create `config/mail.php`, and inspect the PHP mail log.
+- **No activation/recovery email:** run `composer install`, configure `TARIQI_SMTP_USER` and `TARIQI_SMTP_APP_PASSWORD` (or create the ignored `config/mail.php`), and inspect the PHP mail log.
 - **A page cannot find its assets:** use the folder URLs ending in `/`; each feature folder contains `index.html`.
 
 See [the customer app guide](docs/customer-app.md), [the authentication contract](docs/authentication-contract.md), and [the database guide](database/README.md) for more detail.
