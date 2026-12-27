@@ -45,7 +45,7 @@
       if (existing) input.id = existing.id;
       const data = await DB.staffAccount(input);
       await DB.load(); renderStaff(); renderLog(); e.target.reset();
-      UI.toast(data.activation ? 'تم إنشاء الحساب وإرسال رابط التفعيل.' : 'تم حفظ حساب الموظف.');
+      UI.toast(data.activation ? 'تم إنشاء الحساب؛ لم يتم إرسال رسالة تفعيل.' : 'تم حفظ حساب الموظف.');
     } catch (error) { UI.toast(error.message || 'تعذر إنشاء حساب الموظف.', 'error'); }
   });
 })();

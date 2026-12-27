@@ -32,6 +32,6 @@ PHP sessions and MySQL are authoritative. Browser values are only rendering hint
 
 ## Deployment and local running
 
-Deploy `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. The supplied `Dockerfile` copies exactly those entries into `/var/www/html`; keep `src/`, `config/`, `database/`, and `scripts/` outside that web root.
+Deploy `index.html`, `404.html`, `api/`, `customer/`, `agency/`, `station/`, `admin/`, and `shared/` as the web root. Keep `src/`, `database/`, `scripts/`, and `docs/` outside that web root.
 
-Use the Docker/Apache configuration for local running after installing the database. Do not serve the whole repository with a generic static server or `php -S … -t .`, because that would expose server-only files. See the root README for setup steps.
+Configure Apache/Nginx or PHP's built-in server with that clean web root after installing the database. Set `TARIQI_APP_ROOT` to the repository root when the public files are copied elsewhere. Do not serve the whole repository with a generic static server or `php -S … -t .`, because that would expose server-only files. See the root README for setup steps.

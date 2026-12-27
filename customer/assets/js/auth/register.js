@@ -78,7 +78,7 @@ function setupRegisterForm() {
     // إرسال بيانات التسجيل إلى PHP وحفظها في customers.
     const message=document.getElementById('formMessage'); message.textContent='جارٍ إنشاء الحساب...'; message.hidden=false;
     fetch(Access.urls.auth,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'register',name:name,email:email,phone:phone,password:fields.password.value,city:wilaya.value})})
-      .then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.message);return d;})).then(d=>{if(window.Access)Access.cacheSession({ok:true,kind:'user',user:d.user});else localStorage.setItem('transport-user',JSON.stringify(d.user));message.textContent=d.emailSent?'تم إنشاء الحساب وأرسلنا رسالة ترحيب إلى بريدك.':'تم إنشاء الحساب، لكن تعذر إرسال رسالة الترحيب. تحقق من إعداد البريد SMTP.';setTimeout(()=>location.href=Access.routeFor('user'),700);}).catch(e=>{message.textContent=e.message||'تعذر التسجيل.';});
+      .then(r=>r.json().then(d=>{if(!r.ok)throw new Error(d.message);return d;})).then(d=>{if(window.Access)Access.cacheSession({ok:true,kind:'user',user:d.user});else localStorage.setItem('transport-user',JSON.stringify(d.user));message.textContent=d.emailSent?'تم إنشاء الحساب وأرسلنا رسالة ترحيب إلى بريدك.':'تم إنشاء الحساب، لكن رسالة الترحيب غير مفعّلة.';setTimeout(()=>location.href=Access.routeFor('user'),700);}).catch(e=>{message.textContent=e.message||'تعذر التسجيل.';});
   });
 
   // مسح الخطأ عند الكتابة

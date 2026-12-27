@@ -37,7 +37,7 @@ const StaffPanel = (function () {
   }
   function missingToken() {
     ensurePanel(); toggleMain(false); setTitle('رابط غير مكتمل');
-    panel.innerHTML = '<p class="login__subtitle">رابط التفعيل أو الاستعادة غير مكتمل. اطلب رابطاً جديداً من مدير المنصة أو من صفحة استعادة كلمة المرور.</p>' +
+    panel.innerHTML = '<p class="login__subtitle">رابط التفعيل أو الاستعادة غير مكتمل. اطلب رابطاً جديداً من مدير المنصة.</p>' +
       '<p class="form-message form-message--error" id="staffError" role="alert"></p>' +
       '<p class="login__register"><a class="link" href="' + Access.urls.recovery + '">استعادة كلمة المرور</a> · <a class="link" href="#" id="staffBack">رجوع</a></p>';
     document.getElementById('staffBack').addEventListener('click', function (e) { e.preventDefault(); close(); });
