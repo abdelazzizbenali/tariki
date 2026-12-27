@@ -1,2 +1,2 @@
 /vendor/
-/progiweb/api/mail-config.php
+/config/mail.php

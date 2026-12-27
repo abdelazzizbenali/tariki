@@ -1,0 +1,407 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/booking.php';
+
+$db = api_db();
+$body = api_input();
+$action = (string)($body['action'] ?? '');
+
+function auth_customer_by_email(PDO $db, string $email): array|false
+{
+    $q = $db->prepare('SELECT * FROM customers WHERE email=? LIMIT 1');
+    $q->execute([$email]);
+    return $q->fetch();
+}
+
+function auth_valid_phone(?string $phone): bool
+{
+    if ($phone === null || $phone === '') {
+        return true;
+    }
+    return (bool)preg_match('/^(0|\+213|00213)[567]\d{8}$/', $phone);
+}
+
+if ($action === 'register') {
+    api_rate_limit('customer_register', (string)($body['email'] ?? '') . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 5, 3600);
+    $name = trim((string)($body['name'] ?? ''));
+    $email = api_email($body['email'] ?? '');
+    $phone = preg_replace('/[\s.\-]/', '', (string)($body['phone'] ?? '')) ?? '';
+    $password = (string)($body['password'] ?? '');
+    $city = trim((string)($body['city'] ?? ''));
+    if (mb_strlen($name) < 3 || mb_strlen($name) > 160 || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 190 || !api_valid_password($password) || !auth_valid_phone($phone) || mb_strlen($city) > 100) {
+        api_error(422, 'تحقق من الاسم والبريد وكلمة المرور وبيانات الاتصال.');
+    }
+    if (auth_customer_by_email($db, $email)) {
+        api_error(409, 'هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم بريداً آخر.');
+    }
+    $reserved = $db->prepare('SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
+    $reserved->execute([$email, $email]);
+    if ($reserved->fetchColumn()) {
+        api_error(409, 'هذا البريد مخصص لحساب داخلي.');
+    }
+    $parts = preg_split('/\s+/', $name, 2) ?: [$name, '-'];
+    if (mb_strlen($parts[0]) > 80 || mb_strlen($parts[1] ?? '-') > 80) {
+        api_error(422, 'الاسم الأول أو اسم العائلة طويل جداً.');
+    }
+    try {
+        $db->beginTransaction();
+        $cat = $db->prepare('SELECT category_id FROM customer_categories WHERE name=? LIMIT 1');
+        $cat->execute(['Adult']);
+        $categoryId = $cat->fetchColumn();
+        if (!$categoryId) {
+            $db->prepare('INSERT IGNORE INTO customer_categories(name,discount_percent,requires_proof) VALUES(?,0,FALSE)')
+                ->execute(['Adult']);
+            $cat->execute(['Adult']);
+            $categoryId = $cat->fetchColumn();
+        }
+        if (!$categoryId) {
+            $db->rollBack();
+            api_error(500, 'تعذر تجهيز فئة الحساب. حاول مرة أخرى.');
+        }
+        $q = $db->prepare(
+            'INSERT INTO customers(category_id,email,password_hash,first_name,last_name,phone,status,preferred_language) ' .
+            'VALUES(?,?,?,?,?,?,\'active\',\'ar\')'
+        );
+        $q->execute([$categoryId, $email, api_password_hash($password), $parts[0], $parts[1] ?? '-', $phone !== '' ? $phone : null]);
+        $customerId = (int)$db->lastInsertId();
+        if ($city !== '') {
+            $q = $db->prepare(
+                'INSERT INTO customer_addresses(customer_id,label,street,city,country,is_default) VALUES(?,?,?,?,?,TRUE)'
+            );
+            $q->execute([$customerId, 'المنزل', 'غير محدد', $city, 'الجزائر']);
+        }
+        $db->commit();
+        $q = $db->prepare('SELECT * FROM customers WHERE customer_id=?');
+        $q->execute([$customerId]);
+        $customer = $q->fetch();
+        api_set_customer_session($customer);
+        require_once __DIR__ . '/mailer.php';
+        $emailSent = send_tariqi_email($email, $name, 'مرحباً بك في طريقي', '<h2>مرحباً بك في طريقي</h2><p>تم إنشاء حسابك بنجاح.</p>');
+        api_out(201, ['ok' => true, 'emailSent' => $emailSent, 'user' => api_public_user($db, $customer)]);
+    } catch (PDOException $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        if (auth_customer_by_email($db, $email)) {
+            api_error(409, 'هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم بريداً آخر.');
+        }
+        error_log('Tariqi registration failed: ' . $e->getMessage());
+        api_error(500, 'تعذر حفظ الحساب. حاول مرة أخرى.');
+    }
+}
+
+if ($action === 'activate_account') {
+    api_rate_limit('account_activate', (string)($body['email'] ?? ''), 5, 900);
+    $info = api_token_account($db, $body['token'] ?? '', 'activation');
+    $password = (string)($body['password'] ?? '');
+    if (!$info || !api_valid_password($password)) {
+        api_error(400, 'رابط التفعيل غير صالح أو منتهي الصلاحية.', 'invalid_token');
+    }
+    $type = (string)$info['account_type'];
+    $id = (string)$info['account_id'];
+    $email = api_email($body['email'] ?? '');
+    if ($type === 'staff') {
+        $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
+        $q->execute([$id, $email]);
+        $account = $q->fetch();
+        if (!$account || !empty($account['password_hash'])) {
+            api_error(400, 'رابط التفعيل غير صالح أو الحساب مفعّل مسبقاً.', 'invalid_token');
+        }
+        api_consume_token($db, 'staff', $id, 'activation', $body['token'] ?? '');
+        $hash = api_password_hash($password);
+        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+        api_revoke_tokens($db, 'staff', $id);
+        api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
+    }
+    if ($type === 'agency') {
+        $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
+        $q->execute([$id, $email]);
+        $account = $q->fetch();
+        if (!$account || ($account['status'] ?? '') !== 'approved' || !empty($account['password_hash'])) {
+            api_error(400, 'رابط التفعيل غير صالح أو الحساب غير معتمد.', 'invalid_token');
+        }
+        api_consume_token($db, 'agency', $id, 'activation', $body['token'] ?? '');
+        $hash = api_password_hash($password);
+        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+        api_revoke_tokens($db, 'agency', $id);
+        api_out(200, ['ok' => true, 'kind' => 'agency']);
+    }
+    api_error(400, 'رابط التفعيل غير صالح.', 'invalid_token');
+}
+
+if ($action === 'login') {
+    $email = api_email($body['email'] ?? '');
+    $password = (string)($body['password'] ?? '');
+    api_rate_limit('login', $email . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 10, 900);
+    $customer = auth_customer_by_email($db, $email);
+    if ($customer && !empty($customer['password_hash']) && password_verify($password, (string)$customer['password_hash'])) {
+        if (($customer['status'] ?? '') !== 'active') {
+            api_error(403, 'الحساب غير نشط. تواصل مع الدعم.', 'account_inactive');
+        }
+        api_set_customer_session($customer);
+        $db->prepare('UPDATE customers SET last_login_at=NOW() WHERE customer_id=?')->execute([(int)$customer['customer_id']]);
+        api_out(200, ['ok' => true, 'kind' => 'user', 'user' => api_public_user($db, $customer)]);
+    }
+
+    // One public login form can authenticate every role without exposing which
+    // email addresses exist. Each role still gets its own server-side session.
+    $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
+    $q->execute([$email]);
+    $staff = $q->fetch();
+    if ($staff && !empty($staff['password_hash']) && password_verify($password, (string)$staff['password_hash'])) {
+        api_set_staff_session($staff);
+        api_out(200, [
+            'ok' => true,
+            'kind' => $staff['role'] === 'admin' ? 'admin' : 'station',
+            'staff' => api_public_staff($staff),
+        ]);
+    }
+
+    $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
+    $q->execute([$email]);
+    $agency = $q->fetch();
+    if ($agency && !empty($agency['password_hash']) && password_verify($password, (string)$agency['password_hash'])) {
+        if (($agency['status'] ?? '') !== 'approved') {
+            api_error(403, 'حساب الوكالة غير معتمد أو موقوف.', 'agency_inactive');
+        }
+        api_set_agency_session($agency);
+        api_out(200, ['ok' => true, 'kind' => 'agency', 'agency' => api_public_agency($agency)]);
+    }
+    api_error(401, 'البريد أو كلمة المرور غير صحيحة.', 'invalid_login');
+}
+
+if ($action === 'session') {
+    $customer = api_optional_customer($db);
+    if ($customer) {
+        api_out(200, ['ok' => true, 'authenticated' => true, 'kind' => 'user', 'user' => api_public_user($db, $customer)]);
+    }
+    $agency = api_optional_agency($db);
+    if ($agency) {
+        api_out(200, ['ok' => true, 'authenticated' => true, 'kind' => 'agency', 'agency' => api_public_agency($agency)]);
+    }
+    $staff = api_optional_staff($db);
+    if ($staff) {
+        api_out(200, [
+            'ok' => true,
+            'authenticated' => true,
+            'kind' => $staff['role'] === 'admin' ? 'admin' : 'station',
+            'staff' => api_public_staff($staff),
+        ]);
+    }
+    api_out(200, ['ok' => true, 'authenticated' => false]);
+}
+
+if ($action === 'logout') {
+    api_clear_customer_session();
+    api_clear_agency_session();
+    api_clear_staff_session();
+    session_regenerate_id(true);
+    api_out(200, ['ok' => true]);
+}
+
+if ($action === 'me') {
+    $customer = api_require_customer($db);
+    api_out(200, ['ok' => true, 'user' => api_public_user($db, $customer)]);
+}
+
+if ($action === 'update_profile') {
+    $customer = api_require_customer($db);
+    $name = trim((string)($body['name'] ?? ''));
+    $email = api_email($body['email'] ?? '');
+    $phone = preg_replace('/[\s.\-]/', '', (string)($body['phone'] ?? '')) ?? '';
+    $city = trim((string)($body['city'] ?? ''));
+    if (mb_strlen($name) < 3 || mb_strlen($name) > 160 || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 190 || !auth_valid_phone($phone) || mb_strlen($city) > 100) {
+        api_error(422, 'بيانات الملف الشخصي غير صالحة.');
+    }
+    $other = auth_customer_by_email($db, $email);
+    if ($other && (int)$other['customer_id'] !== (int)$customer['customer_id']) {
+        api_error(409, 'هذا البريد مستعمل في حساب آخر.');
+    }
+    $reserved = $db->prepare('SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
+    $reserved->execute([$email, $email]);
+    if ($reserved->fetchColumn()) {
+        api_error(409, 'هذا البريد مخصص لحساب داخلي.');
+    }
+    $parts = preg_split('/\s+/', $name, 2) ?: [$name, '-'];
+    if (mb_strlen($parts[0]) > 80 || mb_strlen($parts[1] ?? '-') > 80) {
+        api_error(422, 'الاسم الأول أو اسم العائلة طويل جداً.');
+    }
+    try {
+        $db->beginTransaction();
+        $q = $db->prepare('UPDATE customers SET first_name=?,last_name=?,email=?,phone=? WHERE customer_id=?');
+        $q->execute([$parts[0], $parts[1] ?? '-', $email, $phone !== '' ? $phone : null, (int)$customer['customer_id']]);
+        if ($city !== '') {
+            $address = $db->prepare('SELECT address_id FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
+            $address->execute([(int)$customer['customer_id']]);
+            $addressId = $address->fetchColumn();
+            if ($addressId) {
+                $db->prepare('UPDATE customer_addresses SET city=? WHERE address_id=?')->execute([$city, (int)$addressId]);
+            } else {
+                $db->prepare('INSERT INTO customer_addresses(customer_id,label,street,city,country,is_default) VALUES(?,?,?,?,?,TRUE)')
+                    ->execute([(int)$customer['customer_id'], 'المنزل', 'غير محدد', $city, 'الجزائر']);
+            }
+        }
+        $db->commit();
+    } catch (PDOException $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi profile update failed: ' . $e->getMessage());
+        api_error(500, 'تعذر حفظ بيانات الملف الشخصي.');
+    }
+    $q = $db->prepare('SELECT * FROM customers WHERE customer_id=?');
+    $q->execute([(int)$customer['customer_id']]);
+    api_out(200, ['ok' => true, 'user' => api_public_user($db, $q->fetch())]);
+}
+
+if ($action === 'change_password') {
+    $current = (string)($body['current'] ?? '');
+    $next = (string)($body['next'] ?? '');
+    if (!api_valid_password($next)) {
+        api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
+    }
+    if (!empty($_SESSION['customer_id'])) {
+        $account = api_require_customer($db);
+        if (!password_verify($current, (string)$account['password_hash'])) {
+            api_error(401, 'كلمة المرور الحالية غير صحيحة.');
+        }
+        $hash = api_password_hash($next);
+        $db->prepare('UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$account['customer_id']]);
+        api_revoke_tokens($db, 'customer', (string)$account['customer_id']);
+        $_SESSION['customer_password_fingerprint'] = api_fingerprint($hash);
+        api_out(200, ['ok' => true]);
+    }
+    if (!empty($_SESSION['agency_id'])) {
+        $account = api_require_agency($db);
+        if (!password_verify($current, (string)$account['password_hash'])) {
+            api_error(401, 'كلمة المرور الحالية غير صحيحة.');
+        }
+        $hash = api_password_hash($next);
+        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, (string)$account['agency_id']]);
+        api_revoke_tokens($db, 'agency', (string)$account['agency_id']);
+        $_SESSION['agency_password_fingerprint'] = api_fingerprint($hash);
+        api_out(200, ['ok' => true]);
+    }
+    if (!empty($_SESSION['staff_id'])) {
+        $account = api_require_staff($db);
+        if (!password_verify($current, (string)$account['password_hash'])) {
+            api_error(401, 'كلمة المرور الحالية غير صحيحة.');
+        }
+        $hash = api_password_hash($next);
+        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, (string)$account['staff_id']]);
+        api_revoke_tokens($db, 'staff', (string)$account['staff_id']);
+        $_SESSION['staff_password_fingerprint'] = api_fingerprint($hash);
+        api_out(200, ['ok' => true]);
+    }
+    api_error(401, 'سجّل الدخول أولاً.');
+}
+
+if ($action === 'recovery_request') {
+    api_rate_limit('account_recovery', (string)($body['email'] ?? '') . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 3, 3600);
+    $email = api_email($body['email'] ?? '');
+    $customer = auth_customer_by_email($db, $email);
+    try {
+        if ($customer) {
+            $token = api_issue_token($db, 'customer', (string)$customer['customer_id'], 'recovery');
+            api_send_account_message($email, (string)$customer['first_name'], 'customer', $token['token'], 'reset');
+        } else {
+            $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
+            $q->execute([$email]);
+            $staff = $q->fetch();
+            if ($staff && !empty($staff['password_hash'])) {
+                $token = api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
+                api_send_account_message($email, (string)$staff['name'], 'staff', $token['token'], 'reset');
+            } else {
+                $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
+                $q->execute([$email]);
+                $agency = $q->fetch();
+                if ($agency && !empty($agency['password_hash'])) {
+                    $token = api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
+                    api_send_account_message($email, (string)$agency['name'], 'agency', $token['token'], 'reset');
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('Tariqi account recovery failed: ' . $e->getMessage());
+    }
+    // Do not reveal whether an email address is registered.
+    api_out(200, ['ok' => true, 'message' => 'إذا كان الحساب موجوداً، فسيصلك رابط الاستعادة.']);
+}
+
+if ($action === 'reset_password') {
+    $email = api_email($body['email'] ?? '');
+    $password = (string)($body['password'] ?? '');
+    api_rate_limit('account_reset', $email . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 5, 900);
+    if (!api_valid_password($password)) {
+        api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
+    }
+    $token = $body['token'] ?? $body['code'] ?? '';
+    $info = api_token_account($db, $token, 'recovery');
+    if (!$info) {
+        api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+    }
+    $type = (string)$info['account_type'];
+    $id = (string)$info['account_id'];
+    $hash = api_password_hash($password);
+    if ($type === 'customer') {
+        $q = $db->prepare('SELECT * FROM customers WHERE customer_id=? AND email=? LIMIT 1');
+        $q->execute([(int)$id, $email]);
+        $account = $q->fetch();
+        if (!$account || empty($account['password_hash'])) {
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        api_consume_token($db, 'customer', $id, 'recovery', $token);
+        $db->prepare('UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$id]);
+        api_revoke_tokens($db, 'customer', $id);
+        api_out(200, ['ok' => true, 'kind' => 'user']);
+    }
+    if ($type === 'staff') {
+        $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
+        $q->execute([$id, $email]);
+        $account = $q->fetch();
+        if (!$account || empty($account['password_hash'])) {
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        api_consume_token($db, 'staff', $id, 'recovery', $token);
+        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+        api_revoke_tokens($db, 'staff', $id);
+        api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
+    }
+    if ($type === 'agency') {
+        $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
+        $q->execute([$id, $email]);
+        $account = $q->fetch();
+        if (!$account || empty($account['password_hash'])) {
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        api_consume_token($db, 'agency', $id, 'recovery', $token);
+        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+        api_revoke_tokens($db, 'agency', $id);
+        api_out(200, ['ok' => true, 'kind' => 'agency']);
+    }
+    api_error(400, 'الرابط أو الرمز غير صالح.', 'invalid_token');
+}
+
+if ($action === 'add_booking') {
+    $customer = api_require_customer($db);
+    $bookingInput = $body['booking'] ?? [];
+    if (!is_array($bookingInput)) {
+        api_error(422, 'بيانات الحجز غير صالحة.', 'invalid_booking');
+    }
+    try {
+        $booking = booking_create($db, $customer, $bookingInput);
+        api_out(201, ['ok' => true, 'booking' => $booking, 'ref' => $booking['ref']]);
+    } catch (BookingException $e) {
+        api_error($e->status, $e->getMessage(), $e->errorCode);
+    } catch (PDOException $e) {
+        error_log('Tariqi booking insert failed: ' . $e->getMessage());
+        api_error(500, 'تعذر حفظ الحجز. حاول مرة أخرى.');
+    } catch (Throwable $e) {
+        error_log('Tariqi booking failed: ' . $e->getMessage());
+        api_error(500, 'تعذر حفظ الحجز. حاول مرة أخرى.');
+    }
+}
+
+api_error(400, 'عملية غير معروفة.');
