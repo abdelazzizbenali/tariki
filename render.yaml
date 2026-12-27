@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: tariki
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      # Supply these values in the Render dashboard; never commit secrets.
+      - key: TARIQI_DB_HOST
+        sync: false
+      - key: TARIQI_DB_PORT
+        value: "3306"
+      - key: TARIQI_DB_NAME
+        value: transit_db
+      - key: TARIQI_DB_USER
+        sync: false
+      - key: TARIQI_DB_PASS
+        sync: false
+      # Set this to the public Render service URL after the service is created.
+      - key: TARIQI_PUBLIC_URL
+        sync: false
