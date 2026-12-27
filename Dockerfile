@@ -2,8 +2,8 @@ FROM php:8.3-apache
 
 # PHP extensions required by the Tariki APIs.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libonig-dev \
-    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring \
+    && apt-get install -y --no-install-recommends libonig-dev libpq-dev \
+    && docker-php-ext-install -j"$(nproc)" pdo_pgsql mbstring \
     && rm -rf /var/lib/apt/lists/* \
     && a2enmod rewrite headers
 

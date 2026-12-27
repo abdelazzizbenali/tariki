@@ -11,6 +11,6 @@ services:
     envVars:
       # Add your existing database credentials in Render's Environment page:
       # TARIQI_DB_HOST, TARIQI_DB_PORT, TARIQI_DB_NAME, TARIQI_DB_USER,
-      # and TARIQI_DB_PASS. They are intentionally not stored in this file.
+      # TARIQI_DB_PASS, and optional TARIQI_DB_SSLMODE. They are intentionally not stored in this file.
       - key: TARIQI_PUBLIC_URL
         value: "https://tariki.onrender.com"

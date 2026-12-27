@@ -14,7 +14,7 @@ $action = (string)($body['action'] ?? '');
 
 function management_staff_by_email(PDO $db, string $email): array|false
 {
-    $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
     $q->execute([$email]);
     return $q->fetch();
 }
@@ -22,7 +22,7 @@ function management_staff_by_email(PDO $db, string $email): array|false
 function management_activation_response(PDO $db, array $staff, string $password): void
 {
     $hash = api_password_hash($password);
-    $q = $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?');
+    $q = api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?');
     $q->execute([$hash, (string)$staff['staff_id']]);
     api_revoke_tokens($db, 'staff', (string)$staff['staff_id']);
     api_out(200, ['ok' => true]);
@@ -35,8 +35,8 @@ function management_log(PDO $db, array $staff, string $text): array
         $db->beginTransaction();
     }
     try {
-        $db->prepare("INSERT IGNORE INTO management_records(record_key,payload) VALUES('log','[]')")->execute();
-        $q = $db->prepare("SELECT payload FROM management_records WHERE record_key='log' FOR UPDATE");
+        api_prepare($db, "INSERT INTO management_records(record_key,payload) VALUES('log','[]') ON CONFLICT DO NOTHING")->execute();
+        $q = api_prepare($db, "SELECT payload FROM management_records WHERE record_key='log' FOR UPDATE");
         $q->execute();
         $rows = json_decode((string)$q->fetchColumn(), true);
         if (!is_array($rows)) {
@@ -104,7 +104,7 @@ if ($action === 'reset') {
     }
     api_consume_token($db, 'staff', (string)$staff['staff_id'], 'recovery', $body['token'] ?? $body['code'] ?? '');
     $hash = api_password_hash($password);
-    $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
+    api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
         ->execute([$hash, (string)$staff['staff_id']]);
     api_revoke_tokens($db, 'staff', (string)$staff['staff_id']);
     api_out(200, ['ok' => true]);
@@ -141,7 +141,7 @@ if ($action === 'change_password') {
         api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
     }
     $hash = api_password_hash($next);
-    $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
+    api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
         ->execute([$hash, (string)$staff['staff_id']]);
     api_revoke_tokens($db, 'staff', (string)$staff['staff_id']);
     $_SESSION['staff_password_fingerprint'] = api_fingerprint($hash);
@@ -224,7 +224,7 @@ if ($action === 'update_booking') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE booking_ref=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE booking_ref=? FOR UPDATE');
         $q->execute([$ref]);
         $raw = $q->fetchColumn();
         if (!$raw) {
@@ -281,7 +281,7 @@ if ($action === 'update_booking') {
         } else {
             booking_fail(403, 'الدور غير مدعوم.');
         }
-        $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?')
+        api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?')
             ->execute([json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $ref]);
         management_log($db, $staff, 'تحديث حجز ' . $ref . ' من لوحة ' . ($staff['role'] === 'admin' ? 'الإدارة' : 'المحطة'));
         $db->commit();
@@ -331,7 +331,7 @@ if ($action === 'staff_account') {
     }
     $existing = null;
     if ($id !== '') {
-        $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=?');
+        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=?');
         $q->execute([$id]);
         $existing = $q->fetch();
         if (!$existing) {
@@ -342,13 +342,13 @@ if ($action === 'staff_account') {
         api_error(422, 'لا يمكن إيقاف حسابك الإداري أو خفض صلاحيته أثناء تسجيل الدخول.');
     }
     if ($existing && $existing['role'] === 'admin' && ($role !== 'admin' || !$active)) {
-        $q = $db->prepare("SELECT COUNT(*) FROM staff_accounts WHERE role='admin' AND active=TRUE AND staff_id<>?");
+        $q = api_prepare($db, "SELECT COUNT(*) FROM staff_accounts WHERE role='admin' AND active=TRUE AND staff_id<>?");
         $q->execute([(string)$existing['staff_id']]);
         if ((int)$q->fetchColumn() === 0) {
             api_error(422, 'يجب أن يبقى مدير نشط واحد على الأقل.');
         }
     }
-    $duplicate = $db->prepare(
+    $duplicate = api_prepare($db,
         'SELECT email FROM customers WHERE email=? UNION SELECT email FROM agencies WHERE email=? ' .
         'UNION SELECT email FROM staff_accounts WHERE email=? AND staff_id<>? LIMIT 1'
     );
@@ -362,14 +362,14 @@ if ($action === 'staff_account') {
         $db->beginTransaction();
         if ($existing) {
             $passwordSql = $emailChanged ? ',password_hash=NULL,recovery_hash=NULL,recovery_salt=NULL' : '';
-            $q = $db->prepare(
+            $q = api_prepare($db,
                 'UPDATE staff_accounts SET email=?,name=?,role=?,city=?,active=?' . $passwordSql . ' WHERE staff_id=?'
             );
             $q->execute([$email, $name, $role, $city, $active ? 1 : 0, (string)$existing['staff_id']]);
             $accountId = (string)$existing['staff_id'];
         } else {
             $accountId = 'staff-' . bin2hex(random_bytes(8));
-            $db->prepare('INSERT INTO staff_accounts(staff_id,email,name,role,city,password_hash,active) VALUES(?,?,?,?,NULL,?)')
+            api_prepare($db, 'INSERT INTO staff_accounts(staff_id,email,name,role,city,password_hash,active) VALUES(?,?,?,?,NULL,?)')
                 ->execute([$accountId, $email, $name, $role, $city, $active ? 1 : 0]);
         }
         if ($emailChanged || !$active) {
@@ -402,7 +402,7 @@ if ($action === 'confirm_payment') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE booking_ref=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE booking_ref=? FOR UPDATE');
         $q->execute([$ref]);
         $raw = $q->fetchColumn();
         $booking = $raw ? json_decode((string)$raw, true) : null;
@@ -422,7 +422,7 @@ if ($action === 'confirm_payment') {
         $booking['paidAt'] = date(DATE_ATOM);
         $booking['paidBy'] = (string)$staff['name'];
         $booking['paymentReference'] = $reference;
-        $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?')
+        api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?')
             ->execute([json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $ref]);
         management_log($db, $staff, 'تأكيد دفع إلكتروني للحجز ' . $ref . ' - المرجع: ' . $reference);
         $db->commit();
@@ -504,13 +504,13 @@ if ($action === 'user_status') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT first_name,last_name FROM customers WHERE customer_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT first_name,last_name FROM customers WHERE customer_id=? FOR UPDATE');
         $q->execute([$id]);
         $customer = $q->fetch();
         if (!$customer) {
             booking_fail(404, 'المستخدم غير موجود.');
         }
-        $db->prepare('UPDATE customers SET status=? WHERE customer_id=?')->execute([$status === 'banned' ? 'suspended' : 'active', $id]);
+        api_prepare($db, 'UPDATE customers SET status=? WHERE customer_id=?')->execute([$status === 'banned' ? 'suspended' : 'active', $id]);
         if ($status === 'banned') {
             api_revoke_tokens($db, 'customer', (string)$id);
         }
@@ -543,13 +543,13 @@ if ($action === 'agency_status') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT agency_id,name FROM agencies WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT agency_id,name FROM agencies WHERE agency_id=? FOR UPDATE');
         $q->execute([$id]);
         $agency = $q->fetch();
         if (!$agency) {
             booking_fail(404, 'الوكالة غير موجودة.');
         }
-        $db->prepare('UPDATE agencies SET status=? WHERE agency_id=?')->execute([$status, $id]);
+        api_prepare($db, 'UPDATE agencies SET status=? WHERE agency_id=?')->execute([$status, $id]);
         if ($status !== 'approved') {
             api_revoke_tokens($db, 'agency', $id);
         }
@@ -596,7 +596,7 @@ if ($action === 'block_trip') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT agency_id,name,transport_type FROM agencies WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT agency_id,name,transport_type FROM agencies WHERE agency_id=? FOR UPDATE');
         $q->execute([$agencyId]);
         $agency = $q->fetch();
         if (!$agency) {
@@ -622,19 +622,19 @@ if ($action === 'block_trip') {
                 booking_fail(422, 'معرّف الرحلة غير صالح.');
             }
             $ruleId = substr($tripKey, 5);
-            $q = $db->prepare('SELECT rule_id,from_city,to_city FROM agency_trip_rules WHERE rule_id=? AND agency_id=?');
+            $q = api_prepare($db, 'SELECT rule_id,from_city,to_city FROM agency_trip_rules WHERE rule_id=? AND agency_id=?');
             $q->execute([$ruleId, $agencyId]);
             $rule = $q->fetch();
             if (!$rule || $rule['from_city'] !== $from || $rule['to_city'] !== $to) {
                 booking_fail(404, 'الرحلة لا تنتمي إلى هذه الوكالة.');
             }
         }
-        $db->prepare('INSERT IGNORE INTO agency_trip_blocks(agency_id,trip_date,from_city,to_city,trip_key,reason) VALUES(?,?,?,?,?,?)')
+        api_prepare($db, 'INSERT INTO agency_trip_blocks(agency_id,trip_date,from_city,to_city,trip_key,reason) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING')
             ->execute([$agencyId, $date, $from, $to, $tripKey, $reason !== '' ? $reason : null]);
-        $q = $db->prepare('SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
         $q->execute([$agencyId]);
         $cancelled = 0;
-        $update = $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
+        $update = api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
         foreach ($q->fetchAll() as $row) {
             $booking = json_decode((string)$row['booking_json'], true);
             if (!is_array($booking) || ($booking['status'] ?? '') !== 'confirmed') {
@@ -672,14 +672,14 @@ if ($action === 'remove_agency_account') {
     $id = (string)($body['id'] ?? '');
     try {
         $db->beginTransaction();
-        $q = $db->prepare('SELECT agency_id,name FROM agencies WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT agency_id,name FROM agencies WHERE agency_id=? FOR UPDATE');
         $q->execute([$id]);
         $agency = $q->fetch();
         if (!$agency) {
             booking_fail(404, 'الوكالة غير موجودة.');
         }
-        $db->prepare('DELETE FROM agency_accounts WHERE agency_id=?')->execute([$id]);
-        $db->prepare('UPDATE agencies SET email=? WHERE agency_id=?')->execute(['unassigned-' . $id . '@example.invalid', $id]);
+        api_prepare($db, 'DELETE FROM agency_accounts WHERE agency_id=?')->execute([$id]);
+        api_prepare($db, 'UPDATE agencies SET email=? WHERE agency_id=?')->execute(['unassigned-' . $id . '@example.invalid', $id]);
         api_revoke_tokens($db, 'agency', $id);
         management_log($db, $staff, 'إلغاء حساب دخول الوكالة ' . $agency['name']);
         $db->commit();
@@ -698,7 +698,7 @@ if ($action === 'agency_account') {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 190) {
         api_error(422, 'البريد غير صالح.');
     }
-    $q = $db->prepare('SELECT agency_id,name,email,status,transport_type,phone,created_at FROM agencies WHERE agency_id=?');
+    $q = api_prepare($db, 'SELECT agency_id,name,email,status,transport_type,phone,created_at FROM agencies WHERE agency_id=?');
     $q->execute([$id]);
     $agency = $q->fetch();
     if (!$agency) {
@@ -707,7 +707,7 @@ if ($action === 'agency_account') {
     if ($agency['status'] !== 'approved') {
         api_error(422, 'يجب اعتماد الوكالة قبل إنشاء حساب.');
     }
-    $duplicate = $db->prepare(
+    $duplicate = api_prepare($db,
         'SELECT email FROM agencies WHERE email=? AND agency_id<>? UNION SELECT email FROM staff_accounts WHERE email=? ' .
         'UNION SELECT email FROM customers WHERE email=? LIMIT 1'
     );
@@ -717,10 +717,10 @@ if ($action === 'agency_account') {
     }
     try {
         $db->beginTransaction();
-        $db->prepare('UPDATE agencies SET email=? WHERE agency_id=?')->execute([$email, $id]);
-        $db->prepare(
+        api_prepare($db, 'UPDATE agencies SET email=? WHERE agency_id=?')->execute([$email, $id]);
+        api_prepare($db,
             'INSERT INTO agency_accounts(agency_id,password_hash,recovery_hash,recovery_salt) VALUES(?,NULL,NULL,NULL) ' .
-            'ON DUPLICATE KEY UPDATE password_hash=NULL,recovery_hash=NULL,recovery_salt=NULL'
+            'ON CONFLICT (agency_id) DO UPDATE SET password_hash=NULL,recovery_hash=NULL,recovery_salt=NULL'
         )->execute([$id]);
         $token = api_issue_token($db, 'agency', $id, 'activation');
         management_log($db, $staff, 'إنشاء حساب دخول الوكالة ' . $agency['name'] . ' (' . $email . ')');
@@ -744,7 +744,7 @@ if ($action === 'issue_activation') {
     $id = (string)($body['id'] ?? '');
     $email = api_email($body['email'] ?? '');
     if ($type === 'agency') {
-        $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? OR a.email=? LIMIT 1');
+        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? OR a.email=? LIMIT 1');
         $q->execute([$id, $email]);
         $account = $q->fetch();
         if (!$account || $account['status'] !== 'approved') {
@@ -756,7 +756,7 @@ if ($action === 'issue_activation') {
     } elseif ($type === 'staff') {
         $account = management_staff_by_email($db, $email);
         if (!$account && $id !== '') {
-            $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE');
+            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE');
             $q->execute([$id]);
             $account = $q->fetch();
         }

@@ -10,7 +10,7 @@ $action = (string)($body['action'] ?? '');
 
 function auth_customer_by_email(PDO $db, string $email): array|false
 {
-    $q = $db->prepare('SELECT * FROM customers WHERE email=? LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM customers WHERE email=? LIMIT 1');
     $q->execute([$email]);
     return $q->fetch();
 }
@@ -36,7 +36,7 @@ if ($action === 'register') {
     if (auth_customer_by_email($db, $email)) {
         api_error(409, 'هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم بريداً آخر.');
     }
-    $reserved = $db->prepare('SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
+    $reserved = api_prepare($db, 'SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
     $reserved->execute([$email, $email]);
     if ($reserved->fetchColumn()) {
         api_error(409, 'هذا البريد مخصص لحساب داخلي.');
@@ -47,11 +47,11 @@ if ($action === 'register') {
     }
     try {
         $db->beginTransaction();
-        $cat = $db->prepare('SELECT category_id FROM customer_categories WHERE name=? LIMIT 1');
+        $cat = api_prepare($db, 'SELECT category_id FROM customer_categories WHERE name=? LIMIT 1');
         $cat->execute(['Adult']);
         $categoryId = $cat->fetchColumn();
         if (!$categoryId) {
-            $db->prepare('INSERT IGNORE INTO customer_categories(name,discount_percent,requires_proof) VALUES(?,0,FALSE)')
+            api_prepare($db, 'INSERT INTO customer_categories(name,discount_percent,requires_proof) VALUES(?,0,FALSE) ON CONFLICT DO NOTHING')
                 ->execute(['Adult']);
             $cat->execute(['Adult']);
             $categoryId = $cat->fetchColumn();
@@ -60,20 +60,20 @@ if ($action === 'register') {
             $db->rollBack();
             api_error(500, 'تعذر تجهيز فئة الحساب. حاول مرة أخرى.');
         }
-        $q = $db->prepare(
+        $q = api_prepare($db,
             'INSERT INTO customers(category_id,email,password_hash,first_name,last_name,phone,status,preferred_language) ' .
-            'VALUES(?,?,?,?,?,?,\'active\',\'ar\')'
+            'VALUES(?,?,?,?,?,?,\'active\',\'ar\') RETURNING customer_id'
         );
         $q->execute([$categoryId, $email, api_password_hash($password), $parts[0], $parts[1] ?? '-', $phone !== '' ? $phone : null]);
-        $customerId = (int)$db->lastInsertId();
+        $customerId = (int)$q->fetchColumn();
         if ($city !== '') {
-            $q = $db->prepare(
+            $q = api_prepare($db,
                 'INSERT INTO customer_addresses(customer_id,label,street,city,country,is_default) VALUES(?,?,?,?,?,TRUE)'
             );
             $q->execute([$customerId, 'المنزل', 'غير محدد', $city, 'الجزائر']);
         }
         $db->commit();
-        $q = $db->prepare('SELECT * FROM customers WHERE customer_id=?');
+        $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=?');
         $q->execute([$customerId]);
         $customer = $q->fetch();
         api_set_customer_session($customer);
@@ -103,7 +103,7 @@ if ($action === 'activate_account') {
     $id = (string)$info['account_id'];
     $email = api_email($body['email'] ?? '');
     if ($type === 'staff') {
-        $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
+        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
         $q->execute([$id, $email]);
         $account = $q->fetch();
         if (!$account || !empty($account['password_hash'])) {
@@ -111,12 +111,12 @@ if ($action === 'activate_account') {
         }
         api_consume_token($db, 'staff', $id, 'activation', $body['token'] ?? '');
         $hash = api_password_hash($password);
-        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
         api_revoke_tokens($db, 'staff', $id);
         api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
     }
     if ($type === 'agency') {
-        $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
+        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
         $q->execute([$id, $email]);
         $account = $q->fetch();
         if (!$account || ($account['status'] ?? '') !== 'approved' || !empty($account['password_hash'])) {
@@ -124,7 +124,7 @@ if ($action === 'activate_account') {
         }
         api_consume_token($db, 'agency', $id, 'activation', $body['token'] ?? '');
         $hash = api_password_hash($password);
-        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
         api_revoke_tokens($db, 'agency', $id);
         api_out(200, ['ok' => true, 'kind' => 'agency']);
     }
@@ -141,13 +141,13 @@ if ($action === 'login') {
             api_error(403, 'الحساب غير نشط. تواصل مع الدعم.', 'account_inactive');
         }
         api_set_customer_session($customer);
-        $db->prepare('UPDATE customers SET last_login_at=NOW() WHERE customer_id=?')->execute([(int)$customer['customer_id']]);
+        api_prepare($db, 'UPDATE customers SET last_login_at=NOW() WHERE customer_id=?')->execute([(int)$customer['customer_id']]);
         api_out(200, ['ok' => true, 'kind' => 'user', 'user' => api_public_user($db, $customer)]);
     }
 
     // One public login form can authenticate every role without exposing which
     // email addresses exist. Each role still gets its own server-side session.
-    $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
+    $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
     $q->execute([$email]);
     $staff = $q->fetch();
     if ($staff && !empty($staff['password_hash']) && password_verify($password, (string)$staff['password_hash'])) {
@@ -159,7 +159,7 @@ if ($action === 'login') {
         ]);
     }
 
-    $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
+    $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
     $q->execute([$email]);
     $agency = $q->fetch();
     if ($agency && !empty($agency['password_hash']) && password_verify($password, (string)$agency['password_hash'])) {
@@ -219,7 +219,7 @@ if ($action === 'update_profile') {
     if ($other && (int)$other['customer_id'] !== (int)$customer['customer_id']) {
         api_error(409, 'هذا البريد مستعمل في حساب آخر.');
     }
-    $reserved = $db->prepare('SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
+    $reserved = api_prepare($db, 'SELECT email FROM agencies WHERE email=? UNION SELECT email FROM staff_accounts WHERE email=? LIMIT 1');
     $reserved->execute([$email, $email]);
     if ($reserved->fetchColumn()) {
         api_error(409, 'هذا البريد مخصص لحساب داخلي.');
@@ -230,16 +230,16 @@ if ($action === 'update_profile') {
     }
     try {
         $db->beginTransaction();
-        $q = $db->prepare('UPDATE customers SET first_name=?,last_name=?,email=?,phone=? WHERE customer_id=?');
+        $q = api_prepare($db, 'UPDATE customers SET first_name=?,last_name=?,email=?,phone=? WHERE customer_id=?');
         $q->execute([$parts[0], $parts[1] ?? '-', $email, $phone !== '' ? $phone : null, (int)$customer['customer_id']]);
         if ($city !== '') {
-            $address = $db->prepare('SELECT address_id FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
+            $address = api_prepare($db, 'SELECT address_id FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
             $address->execute([(int)$customer['customer_id']]);
             $addressId = $address->fetchColumn();
             if ($addressId) {
-                $db->prepare('UPDATE customer_addresses SET city=? WHERE address_id=?')->execute([$city, (int)$addressId]);
+                api_prepare($db, 'UPDATE customer_addresses SET city=? WHERE address_id=?')->execute([$city, (int)$addressId]);
             } else {
-                $db->prepare('INSERT INTO customer_addresses(customer_id,label,street,city,country,is_default) VALUES(?,?,?,?,?,TRUE)')
+                api_prepare($db, 'INSERT INTO customer_addresses(customer_id,label,street,city,country,is_default) VALUES(?,?,?,?,?,TRUE)')
                     ->execute([(int)$customer['customer_id'], 'المنزل', 'غير محدد', $city, 'الجزائر']);
             }
         }
@@ -251,7 +251,7 @@ if ($action === 'update_profile') {
         error_log('Tariqi profile update failed: ' . $e->getMessage());
         api_error(500, 'تعذر حفظ بيانات الملف الشخصي.');
     }
-    $q = $db->prepare('SELECT * FROM customers WHERE customer_id=?');
+    $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=?');
     $q->execute([(int)$customer['customer_id']]);
     api_out(200, ['ok' => true, 'user' => api_public_user($db, $q->fetch())]);
 }
@@ -268,7 +268,7 @@ if ($action === 'change_password') {
             api_error(401, 'كلمة المرور الحالية غير صحيحة.');
         }
         $hash = api_password_hash($next);
-        $db->prepare('UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$account['customer_id']]);
+        api_prepare($db, 'UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$account['customer_id']]);
         api_revoke_tokens($db, 'customer', (string)$account['customer_id']);
         $_SESSION['customer_password_fingerprint'] = api_fingerprint($hash);
         api_out(200, ['ok' => true]);
@@ -279,7 +279,7 @@ if ($action === 'change_password') {
             api_error(401, 'كلمة المرور الحالية غير صحيحة.');
         }
         $hash = api_password_hash($next);
-        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, (string)$account['agency_id']]);
+        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, (string)$account['agency_id']]);
         api_revoke_tokens($db, 'agency', (string)$account['agency_id']);
         $_SESSION['agency_password_fingerprint'] = api_fingerprint($hash);
         api_out(200, ['ok' => true]);
@@ -290,7 +290,7 @@ if ($action === 'change_password') {
             api_error(401, 'كلمة المرور الحالية غير صحيحة.');
         }
         $hash = api_password_hash($next);
-        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, (string)$account['staff_id']]);
+        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, (string)$account['staff_id']]);
         api_revoke_tokens($db, 'staff', (string)$account['staff_id']);
         $_SESSION['staff_password_fingerprint'] = api_fingerprint($hash);
         api_out(200, ['ok' => true]);
@@ -306,13 +306,13 @@ if ($action === 'recovery_request') {
         if ($customer) {
             api_issue_token($db, 'customer', (string)$customer['customer_id'], 'recovery');
         } else {
-            $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
+            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
             $q->execute([$email]);
             $staff = $q->fetch();
             if ($staff && !empty($staff['password_hash'])) {
                 api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
             } else {
-                $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
+                $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
                 $q->execute([$email]);
                 $agency = $q->fetch();
                 if ($agency && !empty($agency['password_hash'])) {
@@ -343,38 +343,38 @@ if ($action === 'reset_password') {
     $id = (string)$info['account_id'];
     $hash = api_password_hash($password);
     if ($type === 'customer') {
-        $q = $db->prepare('SELECT * FROM customers WHERE customer_id=? AND email=? LIMIT 1');
+        $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? AND email=? LIMIT 1');
         $q->execute([(int)$id, $email]);
         $account = $q->fetch();
         if (!$account || empty($account['password_hash'])) {
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
         api_consume_token($db, 'customer', $id, 'recovery', $token);
-        $db->prepare('UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$id]);
+        api_prepare($db, 'UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$id]);
         api_revoke_tokens($db, 'customer', $id);
         api_out(200, ['ok' => true, 'kind' => 'user']);
     }
     if ($type === 'staff') {
-        $q = $db->prepare('SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
+        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
         $q->execute([$id, $email]);
         $account = $q->fetch();
         if (!$account || empty($account['password_hash'])) {
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
         api_consume_token($db, 'staff', $id, 'recovery', $token);
-        $db->prepare('UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
         api_revoke_tokens($db, 'staff', $id);
         api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
     }
     if ($type === 'agency') {
-        $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
+        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
         $q->execute([$id, $email]);
         $account = $q->fetch();
         if (!$account || empty($account['password_hash'])) {
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
         api_consume_token($db, 'agency', $id, 'recovery', $token);
-        $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
         api_revoke_tokens($db, 'agency', $id);
         api_out(200, ['ok' => true, 'kind' => 'agency']);
     }

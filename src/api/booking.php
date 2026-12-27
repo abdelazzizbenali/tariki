@@ -124,19 +124,19 @@ function booking_builtin_rule(PDO $db, array $trip, string $id): array
         booking_fail(422, 'انطلق وقت هذه الرحلة.', 'trip_unavailable');
     }
 
-    $q = $db->prepare("SELECT * FROM agencies WHERE name=? AND transport_type=? AND status='approved' LIMIT 1");
+    $q = api_prepare($db, "SELECT * FROM agencies WHERE name=? AND transport_type=? AND status='approved' LIMIT 1");
     $q->execute([$operator, $type]);
     $agency = $q->fetch();
     if (!$agency) {
         booking_fail(404, 'مشغّل الرحلة غير متاح.', 'trip_unavailable');
     }
     // The live UI hides built-in trips as soon as this operator publishes a rule.
-    $q = $db->prepare('SELECT rule_id FROM agency_trip_rules WHERE agency_id=? AND active=1 LIMIT 1');
+    $q = api_prepare($db, 'SELECT rule_id FROM agency_trip_rules WHERE agency_id=? AND active=TRUE LIMIT 1');
     $q->execute([(string)$agency['agency_id']]);
     if ($q->fetchColumn()) {
         booking_fail(409, 'تم استبدال رحلة العرض بجدول الوكالة.', 'trip_unavailable');
     }
-    $block = $db->prepare(
+    $block = api_prepare($db,
         'SELECT block_id FROM agency_trip_blocks WHERE agency_id=? AND trip_date=? AND from_city=? AND to_city=? AND trip_key=? LIMIT 1'
     );
     $block->execute([(string)$agency['agency_id'], $date, $from, $to, $id]);
@@ -166,7 +166,7 @@ function booking_rule(PDO $db, array $trip): array
     if (str_starts_with($ruleId, 'builtin-')) {
         return booking_builtin_rule($db, $trip, $ruleId);
     }
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'SELECT r.*, a.name AS operator_name, a.status AS agency_status, ' .
         'a.transport_type AS agency_transport_type FROM agency_trip_rules r ' .
         'JOIN agencies a ON a.agency_id=r.agency_id WHERE r.rule_id=? LIMIT 1'
@@ -227,7 +227,7 @@ function booking_rule(PDO $db, array $trip): array
         booking_fail(422, 'الرحلة خارج فترة تشغيل الجدول.', 'trip_unavailable');
     }
 
-    $block = $db->prepare(
+    $block = api_prepare($db,
         'SELECT block_id FROM agency_trip_blocks ' .
         'WHERE agency_id=? AND trip_date=? AND from_city=? AND to_city=? AND trip_key=? LIMIT 1'
     );
@@ -241,7 +241,7 @@ function booking_rule(PDO $db, array $trip): array
 
 function booking_occupied_seats(PDO $db, array $rule, string $date): array
 {
-    $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE agency_id=?');
+    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE agency_id=?');
     $q->execute([(string)$rule['agency_id']]);
     $occupied = [];
     $expectedTripId = str_starts_with((string)$rule['rule_id'], 'builtin-')
@@ -421,7 +421,7 @@ function booking_new_ref(PDO $db): string
         for ($i = 0; $i < 6; $i++) {
             $ref .= $alphabet[random_int(0, strlen($alphabet) - 1)];
         }
-        $q = $db->prepare('SELECT booking_ref FROM agency_bookings WHERE booking_ref=?');
+        $q = api_prepare($db, 'SELECT booking_ref FROM agency_bookings WHERE booking_ref=?');
         $q->execute([$ref]);
         if (!$q->fetchColumn()) {
             return $ref;
@@ -456,7 +456,7 @@ function booking_create(PDO $db, array $customer, array $input): array
     $db->beginTransaction();
     try {
         // All booking writers lock this row, serializing seat allocation per agency.
-        $lock = $db->prepare('SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
+        $lock = api_prepare($db, 'SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
         $lock->execute([$agencyId]);
         if (!$lock->fetchColumn()) {
             booking_fail(404, 'الوكالة غير موجودة.', 'agency_unavailable');
@@ -502,7 +502,7 @@ function booking_create(PDO $db, array $customer, array $input): array
             'fee' => $fee,
             'total' => $total,
         ];
-        $q = $db->prepare(
+        $q = api_prepare($db,
             'INSERT INTO agency_bookings(booking_ref,agency_id,customer_id,booking_json) VALUES(?,?,?,?)'
         );
         $q->execute([
