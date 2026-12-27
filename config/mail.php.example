@@ -1,0 +1,9 @@
+<?php
+// Copy this file to config/mail.php and fill in your Gmail address and Google App Password.
+// On Render, TARIQI_SMTP_USER and TARIQI_SMTP_APP_PASSWORD can be used instead;
+// never commit either the file or its credentials.
+return [
+    'smtp_user' => 'your-address@gmail.com',
+    'smtp_app_password' => 'your-16-character-google-app-password',
+    'from_name' => 'طريقي',
+];

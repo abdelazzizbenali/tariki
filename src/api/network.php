@@ -1,0 +1,257 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/booking.php';
+
+$db = api_db();
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+if ($method === 'POST') {
+    $body = api_input();
+    $action = (string)($body['action'] ?? '');
+    $customer = api_require_customer($db);
+
+    if ($action === 'complaint') {
+        $text = trim((string)($body['text'] ?? ''));
+        $subject = trim((string)($body['subject'] ?? ''));
+        if (mb_strlen($text) < 10 || mb_strlen($text) > 5000 || $subject === '' || mb_strlen($subject) > 160) {
+            api_error(422, 'أكمل بيانات الرسالة (موضوع من 160 حرفاً ورسالة من 10 إلى 5000 حرف).');
+        }
+        try {
+            $db->beginTransaction();
+            $db->prepare("INSERT IGNORE INTO management_records(record_key,payload) VALUES('complaints','[]')")->execute();
+            $q = $db->prepare("SELECT payload FROM management_records WHERE record_key='complaints' FOR UPDATE");
+            $q->execute();
+            $rows = json_decode((string)$q->fetchColumn(), true);
+            if (!is_array($rows)) {
+                $rows = [];
+            }
+            $now = date(DATE_ATOM);
+            $rows[] = [
+                'id' => api_random_token(10),
+                'userId' => (string)$customer['customer_id'],
+                'subject' => $subject,
+                'status' => 'new',
+                'createdAt' => $now,
+                'messages' => [['from' => 'user', 'text' => $text, 'at' => $now]],
+            ];
+            api_save_management_payload($db, 'complaints', $rows);
+            $db->commit();
+            api_out(201, ['ok' => true]);
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            error_log('Tariqi complaint failed: ' . $e->getMessage());
+            api_error(500, 'تعذر حفظ الشكوى. حاول مرة أخرى.');
+        }
+    }
+
+    if ($action !== 'cancel') {
+        api_error(400, 'عملية غير معروفة.');
+    }
+
+    $ref = (string)($body['ref'] ?? '');
+    try {
+        $db->beginTransaction();
+        // Lock the owned row so two cancellation requests cannot both refund it.
+        $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE booking_ref=? AND customer_id=? FOR UPDATE');
+        $q->execute([$ref, (int)$customer['customer_id']]);
+        $raw = $q->fetchColumn();
+        if (!$raw) {
+            booking_fail(404, 'الحجز غير موجود.');
+        }
+        $booking = json_decode((string)$raw, true);
+        if (!is_array($booking)) {
+            booking_fail(404, 'الحجز غير موجود.');
+        }
+        if (($booking['status'] ?? '') === 'cancelled') {
+            booking_fail(409, 'هذا الحجز ملغى مسبقاً.');
+        }
+        if (($booking['status'] ?? '') !== 'confirmed') {
+            booking_fail(409, 'لا يمكن إلغاء هذا الحجز في حالته الحالية.');
+        }
+        $departure = booking_departure_timestamp($booking);
+        if ($departure === null || $departure <= time()) {
+            booking_fail(409, 'انطلق وقت الرحلة ولم يعد الإلغاء ممكناً.');
+        }
+
+        $settings = api_management_payload($db, 'settings', []);
+        if (!is_array($settings)) {
+            $settings = [];
+        }
+        $policy = (string)($settings['cancelPolicy'] ?? 'flexible');
+        if (!in_array($policy, ['flexible', 'moderate', 'strict'], true)) {
+            $policy = 'flexible';
+        }
+        $window = $settings['cancelWindowHours'] ?? 24;
+        if (!is_numeric($window) || (int)$window < 0 || (int)$window > 720) {
+            $window = 24;
+        }
+        $window = (int)$window;
+        $cutoff = $departure - $window * 3600;
+        if ($policy === 'strict') {
+            $refundRate = 0;
+            if ($departure <= time()) {
+                booking_fail(409, 'انطلق وقت الرحلة ولم يعد الإلغاء ممكناً.');
+            }
+        } else {
+            $refundRate = $policy === 'flexible' ? 100 : 50;
+            if ($cutoff <= time()) {
+                booking_fail(409, 'انتهت مهلة الإلغاء المجاني لهذه الرحلة. تواصل مع الوكالة.');
+            }
+        }
+        $total = is_numeric($booking['total'] ?? null) ? max(0, (float)$booking['total']) : 0;
+        $refundAmount = round($total * $refundRate / 100, 2);
+        $paid = ($booking['paymentStatus'] ?? '') === 'paid';
+        $booking['status'] = 'cancelled';
+        $booking['cancelledAt'] = date(DATE_ATOM);
+        $booking['cancelledBy'] = 'customer';
+        $booking['cancelReason'] = 'إلغاء الحجز من المسافر';
+        $booking['cancellation'] = [
+            'policy' => $policy,
+            'refundRate' => $refundRate,
+            'refundAmount' => $refundAmount,
+            'refundStatus' => $paid ? 'pending' : 'not_applicable',
+        ];
+        $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=? AND customer_id=?')
+            ->execute([
+                json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                $ref,
+                (int)$customer['customer_id'],
+            ]);
+        $db->commit();
+        api_out(200, ['ok' => true, 'booking' => $booking, 'cancellation' => $booking['cancellation']]);
+    } catch (BookingException $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        api_error($e->status, $e->getMessage(), $e->errorCode);
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi cancellation failed: ' . $e->getMessage());
+        api_error(500, 'تعذر إلغاء الحجز. حاول مرة أخرى.');
+    }
+}
+
+if ($method !== 'GET') {
+    api_error(405, 'الطريقة غير مدعومة.');
+}
+
+// A missing/invalid customer session must not prevent public schedule search.
+$customer = api_optional_customer($db);
+$agencies = $db->query('SELECT agency_id,name,status,transport_type FROM agencies')->fetchAll();
+$agencies = array_map(fn(array $row) => [
+    'id' => (string)$row['agency_id'],
+    'name' => (string)$row['name'],
+    'status' => (string)$row['status'],
+    'type' => (string)$row['transport_type'],
+], $agencies);
+$rules = $db->query(
+    "SELECT r.details_json FROM agency_trip_rules r JOIN agencies a ON a.agency_id=r.agency_id " .
+    "WHERE r.active=1 AND a.status='approved'"
+)->fetchAll();
+$ruleFields = ['id', 'agencyId', 'operator', 'type', 'from', 'to', 'depart', 'price', 'seats', 'days', 'active', 'className', 'validFrom', 'validUntil'];
+$rules = array_values(array_filter(array_map(function (array $row) use ($ruleFields) {
+    $rule = json_decode((string)$row['details_json'], true);
+    if (!is_array($rule)) {
+        return null;
+    }
+    $public = [];
+    foreach ($ruleFields as $field) {
+        if (array_key_exists($field, $rule)) {
+            $public[$field] = $rule[$field];
+        }
+    }
+    return $public;
+}, $rules)));
+$blocks = $db->query('SELECT trip_date,from_city,to_city,trip_key FROM agency_trip_blocks')->fetchAll();
+$blocks = array_map(fn(array $row) => [
+    'date' => (string)$row['trip_date'],
+    'from' => (string)$row['from_city'],
+    'to' => (string)$row['to_city'],
+    'id' => (string)$row['trip_key'],
+], $blocks);
+
+// Only aggregate seat numbers are needed to render availability. Do not send
+// booking references, passenger/contact data, payment state, or other users' JSON.
+$occupiedMap = [];
+foreach ($db->query('SELECT booking_json FROM agency_bookings')->fetchAll() as $row) {
+    $booking = json_decode((string)$row['booking_json'], true);
+    if (!is_array($booking) || ($booking['status'] ?? '') === 'cancelled') {
+        continue;
+    }
+    $trip = $booking['trip'] ?? [];
+    if (!is_array($trip)) {
+        continue;
+    }
+    $id = (string)($trip['id'] ?? '');
+    $date = (string)($trip['date'] ?? '');
+    $from = (string)($trip['from'] ?? '');
+    $to = (string)($trip['to'] ?? '');
+    if ($id === '' || $date === '' || $from === '' || $to === '') {
+        continue;
+    }
+    $key = $id . '|' . $date . '|' . $from . '|' . $to;
+    if (!isset($occupiedMap[$key])) {
+        $occupiedMap[$key] = ['id' => $id, 'date' => $date, 'from' => $from, 'to' => $to, 'seats' => []];
+    }
+    foreach (($booking['seats'] ?? []) as $seat) {
+        if ((is_int($seat) || (is_string($seat) && ctype_digit($seat))) && (int)$seat > 0) {
+            $occupiedMap[$key]['seats'][(int)$seat] = true;
+        }
+    }
+}
+$seatOccupancy = array_values(array_map(function (array $entry) {
+    $entry['seats'] = array_map('intval', array_keys($entry['seats']));
+    sort($entry['seats']);
+    return $entry;
+}, $occupiedMap));
+
+$own = [];
+$complaints = [];
+if ($customer) {
+    $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
+    $q->execute([(int)$customer['customer_id']]);
+    $own = array_values(array_filter(array_map(fn(array $row) => json_decode((string)$row['booking_json'], true), $q->fetchAll()), 'is_array'));
+    $allComplaints = api_management_payload($db, 'complaints', []);
+    if (!is_array($allComplaints)) {
+        $allComplaints = [];
+    }
+    $complaints = array_values(array_filter($allComplaints, fn($complaint) => is_array($complaint) && (string)($complaint['userId'] ?? '') === (string)$customer['customer_id']));
+}
+$settings = api_management_payload($db, 'settings', null);
+$routes = api_management_payload($db, 'routes', []);
+if (!is_array($routes)) {
+    $routes = [];
+}
+$routes = array_values(array_filter(array_map(function ($route) {
+    if (!is_array($route)) {
+        return null;
+    }
+    return [
+        'id' => (string)($route['id'] ?? ''),
+        'from' => (string)($route['from'] ?? ''),
+        'to' => (string)($route['to'] ?? ''),
+        'km' => is_numeric($route['km'] ?? null) ? (float)$route['km'] : 0,
+        'active' => !empty($route['active']),
+        'prices' => is_array($route['prices'] ?? null) ? $route['prices'] : [],
+    ];
+}, $routes)));
+
+api_out(200, [
+    'ok' => true,
+    'complaints' => $complaints,
+    'routes' => $routes,
+    'agencies' => $agencies,
+    'rules' => $rules,
+    'blocks' => $blocks,
+    'seatOccupancy' => $seatOccupancy,
+    'own' => $own,
+    'authenticated' => $customer !== null,
+    'user' => $customer ? api_public_user($db, $customer) : null,
+    'settings' => is_array($settings) ? $settings : null,
+]);
