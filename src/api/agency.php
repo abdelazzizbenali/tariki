@@ -13,7 +13,7 @@ $action = (string)($body['action'] ?? ($body['action'] ?? $_GET['action'] ?? '')
 
 function agency_by_email(PDO $db, string $email): array|false
 {
-    $q = $db->prepare(
+    $q = api_prepare($db,
         'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1'
     );
     $q->execute([$email]);
@@ -23,7 +23,7 @@ function agency_by_email(PDO $db, string $email): array|false
 function agency_activation_response(PDO $db, array $agency, string $password): void
 {
     $hash = api_password_hash($password);
-    $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
+    api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
         ->execute([$hash, (string)$agency['agency_id']]);
     api_revoke_tokens($db, 'agency', (string)$agency['agency_id']);
     api_out(200, ['ok' => true]);
@@ -75,7 +75,7 @@ if ($action === 'reset') {
     }
     api_consume_token($db, 'agency', (string)$agency['agency_id'], 'recovery', $body['token'] ?? $body['code'] ?? '');
     $hash = api_password_hash($password);
-    $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
+    api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
         ->execute([$hash, (string)$agency['agency_id']]);
     api_revoke_tokens($db, 'agency', (string)$agency['agency_id']);
     api_out(200, ['ok' => true]);
@@ -112,7 +112,7 @@ if ($action === 'change_password') {
         api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
     }
     $hash = api_password_hash($next);
-    $db->prepare('UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
+    api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
         ->execute([$hash, (string)$agency['agency_id']]);
     api_revoke_tokens($db, 'agency', (string)$agency['agency_id']);
     $_SESSION['agency_password_fingerprint'] = api_fingerprint($hash);
@@ -121,16 +121,16 @@ if ($action === 'change_password') {
 
 if ($action === 'load') {
     $id = (string)$agency['agency_id'];
-    $q = $db->prepare('SELECT details_json FROM agency_trip_rules WHERE agency_id=?');
+    $q = api_prepare($db, 'SELECT details_json FROM agency_trip_rules WHERE agency_id=?');
     $q->execute([$id]);
     $rules = array_map(fn(array $row) => json_decode((string)$row['details_json'], true), $q->fetchAll());
-    $q = $db->prepare('SELECT trip_date,from_city,to_city,trip_key,reason,created_at FROM agency_trip_blocks WHERE agency_id=?');
+    $q = api_prepare($db, 'SELECT trip_date,from_city,to_city,trip_key,reason,created_at FROM agency_trip_blocks WHERE agency_id=?');
     $q->execute([$id]);
     $blocks = array_map(fn(array $row) => [
         'date' => $row['trip_date'], 'from' => $row['from_city'], 'to' => $row['to_city'],
         'id' => $row['trip_key'], 'agencyId' => $id, 'reason' => $row['reason'], 'at' => $row['created_at'],
     ], $q->fetchAll());
-    $q = $db->prepare('SELECT booking_json FROM agency_bookings WHERE agency_id=? ORDER BY created_at DESC');
+    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE agency_id=? ORDER BY created_at DESC');
     $q->execute([$id]);
     $bookings = array_map(fn(array $row) => json_decode((string)$row['booking_json'], true), $q->fetchAll());
     api_out(200, [
@@ -240,9 +240,9 @@ if ($action === 'save_rules') {
             $rules[] = $rule;
         }
         $db->beginTransaction();
-        $lock = $db->prepare('SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
+        $lock = api_prepare($db, 'SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
         $lock->execute([(string)$agency['agency_id']]);
-        $owner = $db->prepare('SELECT agency_id FROM agency_trip_rules WHERE rule_id=?');
+        $owner = api_prepare($db, 'SELECT agency_id FROM agency_trip_rules WHERE rule_id=?');
         foreach ($rules as $rule) {
             $owner->execute([$rule['id']]);
             $ownerId = $owner->fetchColumn();
@@ -250,8 +250,8 @@ if ($action === 'save_rules') {
                 throw new InvalidArgumentException('معرّف الجدول مستعمل لوكالة أخرى.');
             }
         }
-        $db->prepare('DELETE FROM agency_trip_rules WHERE agency_id=?')->execute([(string)$agency['agency_id']]);
-        $q = $db->prepare(
+        api_prepare($db, 'DELETE FROM agency_trip_rules WHERE agency_id=?')->execute([(string)$agency['agency_id']]);
+        $q = api_prepare($db,
             'INSERT INTO agency_trip_rules(rule_id,agency_id,from_city,to_city,departure_min,price,seats,active,days_json,details_json) ' .
             'VALUES(?,?,?,?,?,?,?,?,?,?)'
         );
@@ -300,7 +300,7 @@ function agency_trip_owned(PDO $db, array $agency, array $block): bool
     $tripKey = $block['id'];
     if (str_starts_with($tripKey, 'rule-')) {
         $ruleId = substr($tripKey, 5);
-        $q = $db->prepare('SELECT rule_id FROM agency_trip_rules WHERE rule_id=? AND agency_id=? AND from_city=? AND to_city=?');
+        $q = api_prepare($db, 'SELECT rule_id FROM agency_trip_rules WHERE rule_id=? AND agency_id=? AND from_city=? AND to_city=?');
         $q->execute([$ruleId, (string)$agency['agency_id'], $block['from'], $block['to']]);
         return (bool)$q->fetchColumn();
     }
@@ -333,14 +333,14 @@ if ($action === 'cancel_trip') {
             throw new InvalidArgumentException('لا يمكن إلغاء رحلة لا تملكها الوكالة.');
         }
         $db->beginTransaction();
-        $lock = $db->prepare('SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
+        $lock = api_prepare($db, 'SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
         $lock->execute([(string)$agency['agency_id']]);
-        $db->prepare('INSERT IGNORE INTO agency_trip_blocks(agency_id,trip_date,from_city,to_city,trip_key,reason) VALUES(?,?,?,?,?,?)')
+        api_prepare($db, 'INSERT INTO agency_trip_blocks(agency_id,trip_date,from_city,to_city,trip_key,reason) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING')
             ->execute([(string)$agency['agency_id'], $block['date'], $block['from'], $block['to'], $block['id'], $block['reason'] !== '' ? $block['reason'] : null]);
-        $q = $db->prepare('SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
         $q->execute([(string)$agency['agency_id']]);
         $count = 0;
-        $update = $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
+        $update = api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
         foreach ($q->fetchAll() as $row) {
             $booking = json_decode((string)$row['booking_json'], true);
             if (!is_array($booking) || ($booking['status'] ?? '') !== 'confirmed') {
@@ -383,14 +383,14 @@ if ($action === 'restore_trip') {
         $db->beginTransaction();
         // Use the same agency -> booking lock order as booking creation and
         // cancellation, then restore only bookings cancelled by this trip action.
-        $lock = $db->prepare('SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
+        $lock = api_prepare($db, 'SELECT agency_id FROM agencies WHERE agency_id=? FOR UPDATE');
         $lock->execute([(string)$agency['agency_id']]);
-        $delete = $db->prepare('DELETE FROM agency_trip_blocks WHERE agency_id=? AND trip_date=? AND from_city=? AND to_city=? AND trip_key=?');
+        $delete = api_prepare($db, 'DELETE FROM agency_trip_blocks WHERE agency_id=? AND trip_date=? AND from_city=? AND to_city=? AND trip_key=?');
         $delete->execute([(string)$agency['agency_id'], $block['date'], $block['from'], $block['to'], $block['id']]);
-        $q = $db->prepare('SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
+        $q = api_prepare($db, 'SELECT booking_ref,booking_json FROM agency_bookings WHERE agency_id=? FOR UPDATE');
         $q->execute([(string)$agency['agency_id']]);
         $restored = 0;
-        $update = $db->prepare('UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
+        $update = api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=?');
         foreach ($q->fetchAll() as $row) {
             $booking = json_decode((string)$row['booking_json'], true);
             $trip = is_array($booking) ? ($booking['trip'] ?? []) : [];

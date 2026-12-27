@@ -7,6 +7,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+require_once __DIR__ . '/../src/api/database.php';
+
 $email = strtolower(trim((string)($argv[1] ?? (getenv('TARIQI_BOOTSTRAP_EMAIL') ?: ''))));
 $password = getenv('TARIQI_BOOTSTRAP_PASSWORD') ?: ($argv[2] ?? '');
 if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !is_string($password) || strlen($password) < 8 || strlen($password) > 72) {
@@ -15,15 +17,8 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !is_string($password) || strle
 }
 
 try {
-    $db = new PDO(
-        'mysql:host=' . (getenv('TARIQI_DB_HOST') ?: 'localhost') .
-        ';port=' . (getenv('TARIQI_DB_PORT') ?: '3306') .
-        ';dbname=' . (getenv('TARIQI_DB_NAME') ?: 'transit_db') . ';charset=utf8mb4',
-        getenv('TARIQI_DB_USER') ?: 'root',
-        getenv('TARIQI_DB_PASS') ?: '',
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
-    );
-    $reserved = $db->prepare('SELECT email FROM customers WHERE email=? UNION SELECT email FROM agencies WHERE email=? LIMIT 1');
+    $db = tariki_db_connect();
+    $reserved = api_prepare($db, 'SELECT email FROM customers WHERE email=? UNION SELECT email FROM agencies WHERE email=? LIMIT 1');
     $reserved->execute([$email, $email]);
     if ($reserved->fetchColumn()) {
         throw new RuntimeException('The email belongs to a customer or agency account.');
@@ -35,7 +30,7 @@ try {
     }
 
     $db->beginTransaction();
-    $q = $db->prepare('SELECT staff_id,email,role FROM staff_accounts WHERE email=? FOR UPDATE');
+    $q = api_prepare($db, 'SELECT staff_id,email,role FROM staff_accounts WHERE email=? FOR UPDATE');
     $q->execute([$email]);
     $account = $q->fetch();
     if ($account && $account['role'] !== 'admin') {
@@ -45,18 +40,18 @@ try {
     // The SQL fixtures contain a passwordless placeholder administrator. Reuse
     // it for the first real administrator instead of leaving two admin rows.
     if (!$account) {
-        $q = $db->prepare("SELECT staff_id,email FROM staff_accounts WHERE staff_id='admin' AND email='admin@example.invalid' AND password_hash IS NULL FOR UPDATE");
+        $q = api_prepare($db, "SELECT staff_id,email FROM staff_accounts WHERE staff_id='admin' AND email='admin@example.invalid' AND password_hash IS NULL FOR UPDATE");
         $q->execute();
         $account = $q->fetch();
     }
 
     if ($account) {
-        $db->prepare('UPDATE staff_accounts SET email=?,name=?,role=?,city=NULL,password_hash=?,recovery_hash=NULL,recovery_salt=NULL,active=TRUE WHERE staff_id=?')
+        api_prepare($db, 'UPDATE staff_accounts SET email=?,name=?,role=?,city=NULL,password_hash=?,recovery_hash=NULL,recovery_salt=NULL,active=TRUE WHERE staff_id=?')
             ->execute([$email, 'مدير المنصة', 'admin', $hash, (string)$account['staff_id']]);
         api_revoke_tokens_if_available($db, (string)$account['staff_id']);
     } else {
         $id = 'admin-' . bin2hex(random_bytes(8));
-        $db->prepare('INSERT INTO staff_accounts(staff_id,email,name,role,city,password_hash,active) VALUES(?,?,?,?,NULL,?,TRUE)')
+        api_prepare($db, 'INSERT INTO staff_accounts(staff_id,email,name,role,city,password_hash,active) VALUES(?,?,?,?,NULL,?,TRUE)')
             ->execute([$id, $email, 'مدير المنصة', 'admin', $hash]);
     }
     $db->commit();
@@ -73,7 +68,7 @@ try {
 function api_revoke_tokens_if_available(PDO $db, string $staffId): void
 {
     try {
-        $db->prepare('UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND used_at IS NULL')
+        api_prepare($db, 'UPDATE account_activation_tokens SET used_at=NOW() WHERE account_type=? AND account_id=? AND used_at IS NULL')
             ->execute(['staff', $staffId]);
     } catch (PDOException $e) {
         // An older installation may not have the security table yet.
