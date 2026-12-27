@@ -2,7 +2,6 @@
 .gitignore
 README.md
 docs
-database
 vendor
 node_modules
 config/mail.php
