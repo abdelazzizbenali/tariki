@@ -77,8 +77,8 @@ if ($action === 'register') {
         $q->execute([$customerId]);
         $customer = $q->fetch();
         api_set_customer_session($customer);
-        require_once __DIR__ . '/mailer.php';
-        $emailSent = send_tariqi_email($email, $name, 'مرحباً بك في طريقي', '<h2>مرحباً بك في طريقي</h2><p>تم إنشاء حسابك بنجاح.</p>');
+        // Account creation does not depend on email delivery.
+        $emailSent = false;
         api_out(201, ['ok' => true, 'emailSent' => $emailSent, 'user' => api_public_user($db, $customer)]);
     } catch (PDOException $e) {
         if ($db->inTransaction()) {
@@ -304,22 +304,19 @@ if ($action === 'recovery_request') {
     $customer = auth_customer_by_email($db, $email);
     try {
         if ($customer) {
-            $token = api_issue_token($db, 'customer', (string)$customer['customer_id'], 'recovery');
-            api_send_account_message($email, (string)$customer['first_name'], 'customer', $token['token'], 'reset');
+            api_issue_token($db, 'customer', (string)$customer['customer_id'], 'recovery');
         } else {
             $q = $db->prepare('SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
             $q->execute([$email]);
             $staff = $q->fetch();
             if ($staff && !empty($staff['password_hash'])) {
-                $token = api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
-                api_send_account_message($email, (string)$staff['name'], 'staff', $token['token'], 'reset');
+                api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
             } else {
                 $q = $db->prepare('SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
                 $q->execute([$email]);
                 $agency = $q->fetch();
                 if ($agency && !empty($agency['password_hash'])) {
-                    $token = api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
-                    api_send_account_message($email, (string)$agency['name'], 'agency', $token['token'], 'reset');
+                    api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
                 }
             }
         }
@@ -327,7 +324,7 @@ if ($action === 'recovery_request') {
         error_log('Tariqi account recovery failed: ' . $e->getMessage());
     }
     // Do not reveal whether an email address is registered.
-    api_out(200, ['ok' => true, 'message' => 'إذا كان الحساب موجوداً، فسيصلك رابط الاستعادة.']);
+    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
 }
 
 if ($action === 'reset_password') {

@@ -436,21 +436,8 @@ function api_account_link(string $accountType, string $email, string $token, str
             $base = ($https ? 'https' : 'http') . '://' . $host;
         }
     }
-    $path = 'customer/pages/login/?' . $query;
+    $path = 'customer/login.html?' . $query;
     return $base !== '' ? rtrim($base, '/') . '/' . $path : $path;
-}
-
-function api_send_account_message(string $email, string $name, string $accountType, string $token, string $mode): bool
-{
-    require_once __DIR__ . '/mailer.php';
-    $link = api_account_link($accountType, $email, $token, $mode);
-    $safeLink = htmlspecialchars($link, ENT_QUOTES, 'UTF-8');
-    $safeName = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
-    $subject = $mode === 'activate' ? 'تفعيل حساب طريقي' : 'استعادة كلمة مرور طريقي';
-    $html = '<h2>' . ($mode === 'activate' ? 'تفعيل حسابك' : 'استعادة كلمة المرور') . '</h2>' .
-        '<p>مرحباً ' . $safeName . ',</p><p>استخدم الرابط التالي لمرة واحدة. الرابط صالح لمدة 24 ساعة:</p>' .
-        '<p><a href="' . $safeLink . '">' . $safeLink . '</a></p>';
-    return send_tariqi_email($email, $name, $subject, $html);
 }
 
 function api_rate_limit(string $action, string $identity, int $maxAttempts = 5, int $windowSeconds = 900): void
