@@ -28,47 +28,13 @@ function tariki_db_connect(): PDO
 }
 
 /*
- * The application queries use question-mark placeholders for readability.
- * PDO_pgsql uses numbered parameters, so translate only placeholders outside
- * SQL string and identifier quotes. No query values are interpolated here.
+ * Keep PDO's question-mark placeholders. PDO_pgsql recognizes ? and :name
+ * markers; rewriting them to PostgreSQL $1/$2 makes execute() bind NULL.
+ * Values are still bound by PDOStatement::execute(), never interpolated.
  */
 function api_prepare(PDO $db, string $query): PDOStatement
 {
-    $converted = '';
-    $position = 0;
-    $quote = null;
-    $length = strlen($query);
-    for ($i = 0; $i < $length; $i++) {
-        $char = $query[$i];
-        if ($quote !== null) {
-            $converted .= $char;
-            if ($char === '\\' && $quote === "'" && $i + 1 < $length) {
-                $converted .= $query[++$i];
-                continue;
-            }
-            if ($char === $quote) {
-                if ($i + 1 < $length && $query[$i + 1] === $quote) {
-                    $converted .= $query[++$i];
-                } else {
-                    $quote = null;
-                }
-            }
-            continue;
-        }
-        if ($char === "'" || $char === '"') {
-            $quote = $char;
-            $converted .= $char;
-            continue;
-        }
-        if ($char === '?') {
-            $position++;
-            $converted .= '$' . $position;
-        } else {
-            $converted .= $char;
-        }
-    }
-
-    $statement = $db->prepare($converted);
+    $statement = $db->prepare($query);
     if ($statement === false) {
         throw new RuntimeException('Could not prepare the PostgreSQL statement.');
     }
