@@ -87,13 +87,12 @@ if ($action === 'recovery_request') {
     $agency = agency_by_email($db, $email);
     if ($agency && !empty($agency['password_hash'])) {
         try {
-            $token = api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
-            api_send_account_message($email, (string)$agency['name'], 'agency', $token['token'], 'reset');
+            api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
         } catch (Throwable $e) {
             error_log('Tariqi agency recovery failed: ' . $e->getMessage());
         }
     }
-    api_out(200, ['ok' => true, 'message' => 'إذا كان الحساب موجوداً، فسيصلك رابط الاستعادة.']);
+    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
 }
 
 $agency = api_require_agency($db);

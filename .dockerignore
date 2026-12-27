@@ -1,8 +1,0 @@
-.git
-.gitignore
-README.md
-docs
-vendor
-node_modules
-config/mail.php
-*.log

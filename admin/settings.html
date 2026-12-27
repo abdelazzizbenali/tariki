@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>الإعدادات | لوحة تحكم طريقي</title>
+  <!-- تطبيق الوضع المحفوظ قبل رسم الصفحة لمنع الوميض -->
+  <script src="assets/js/shared/theme.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/shared/base.css">
+  <link rel="stylesheet" href="assets/css/pages/settings.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- القائمة الجانبية والشريط العلوي يبنيهما layout.js -->
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <main class="page" id="page">
+        <div class="page-head"><h1>الإعدادات</h1><span class="notice">تُحفظ الإعدادات وحسابات الموظفين على الخادم</span></div>
+        <form class="card" id="settings-form" novalidate>
+          <h2>الرسوم والإلغاء</h2>
+          <div class="grid-2">
+            <div class="field"><label for="fee">رسوم الخدمة (%)</label><input type="number" id="fee" min="0" max="20" step="0.5"><p class="field-error" id="fee-error"></p></div>
+            <div class="field"><label for="window">مهلة الإلغاء المجاني (ساعات قبل الرحلة)</label><input type="number" id="window" min="0" max="720"><p class="field-error" id="window-error"></p></div>
+          </div>
+          <div class="field"><label for="policy">سياسة الإلغاء</label><select id="policy"><option value="flexible">مرنة: استرجاع كامل ضمن المهلة</option><option value="moderate">متوسطة: استرجاع 50%</option><option value="strict">صارمة: بلا استرجاع</option></select></div>
+          <h2>وسائل الدفع <span class="muted">(اختيار وسيلة الدفع المتاحة؛ لا يتم تمرير بيانات البطاقة)</span></h2>
+          <div class="pay-list" id="pay-list"></div>
+          <button type="submit" class="btn">حفظ الإعدادات</button>
+        </form>
+        <section class="card block">
+          <h2>حسابات الموظفين</h2>
+          <p class="muted">ينشئ المدير حساباً جديداً دون كلمة مرور؛ يرسل الخادم رابط تفعيل لمرة واحدة. بإدخال بريد حساب معلّق يتم تحديثه وإعادة إرسال التفعيل. يمكن إنشاء مدير أول عبر <span class="ltr">scripts/bootstrap-admin.php</span>.</p>
+          <form id="staff-form" class="grid-2" novalidate>
+            <div class="field"><label for="staff-name">الاسم</label><input id="staff-name" required minlength="3" maxlength="160"></div>
+            <div class="field"><label for="staff-email">البريد الإلكتروني</label><input id="staff-email" type="email" required class="ltr"></div>
+            <div class="field"><label for="staff-role">الدور</label><select id="staff-role"><option value="station">موظف محطة</option><option value="admin">مدير</option></select></div>
+            <div class="field"><label for="staff-city">مدينة المحطة</label><input id="staff-city" list="staff-cities" placeholder="alger أو oran"><datalist id="staff-cities"><option value="alger"></option><option value="oran"></option></datalist></div>
+            <div><button type="submit" class="btn">إنشاء الحساب وإرسال التفعيل</button></div>
+          </form>
+          <div id="staff-list" class="block"></div>
+        </section>
+        <section class="card block"><h2>سجل النشاط</h2><div id="log-list"></div></section>
+      </main>
+    </div>
+  </div>
+  <!-- data.js الخاص بواجهة المستخدم (shared customer data) يوفّر المدن والمشغّلين: ربط فقط، دون نسخه -->
+  <script src="../shared/js/data.js"></script>
+  <script src="assets/js/shared/data.js"></script>
+  <script src="assets/js/shared/ui.js"></script>
+  <script src="assets/js/shared/table.js"></script>
+  <script src="assets/js/shared/charts.js"></script>
+  <script src="assets/js/shared/layout.js"></script>
+  <script src="assets/js/pages/settings.js"></script>
+</body>
+</html>
