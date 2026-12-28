@@ -163,23 +163,10 @@ async function confirmBooking(draft, fee, total) {
     return;
   }
 
-  // التحقق الأخير: قد يكون مقعد حُجز (أو أُلغيت الرحلة) منذ اختيارك له
-  try { await App.refreshNetwork(); } catch(e) { App.toast(e.message,'error'); return; }
   const t = draft.trip;
-  const fresh = Data.getTrip(t.from, t.to, t.date, t.id);
-  const lost = !fresh || draft.seats.some(function (n) { return fresh.occupied.indexOf(n) !== -1; });
-  if (lost) {
-    App.draft.clear();
-    App.toast(fresh ? 'حُجز أحد مقاعدك للتو. اختر مقاعد أخرى.' : 'هذه الرحلة لم تعد متاحة.', 'error');
-    setTimeout(function () {
-      window.location.href = fresh
-        ? App.url('customer/trip.html?from=' + t.from + '&to=' + t.to + '&date=' + t.date + '&id=' + encodeURIComponent(t.id) + '&pax=' + draft.seats.length)
-        : App.url('customer/search.html?from=' + t.from + '&to=' + t.to + '&date=' + t.date);
-    }, 1400);
-    return;
-  }
 
   // No reference, price, status or payment state is trusted from this browser.
+  // The booking API performs the final occupied-seat check in its transaction.
   const booking = {
     trip: draft.trip,
     seats: draft.seats,
@@ -188,7 +175,21 @@ async function confirmBooking(draft, fee, total) {
     payment: method
   };
   let saved;
-  try { saved = await App.addBooking(booking); } catch(e) { App.toast(e.message,'error'); return; }
+  try {
+    saved = await App.addBooking(booking);
+  } catch(e) {
+    App.toast(e.message,'error');
+    if (e.code === 'seats_unavailable' || e.code === 'trip_unavailable' || e.code === 'trip_blocked') {
+      App.draft.clear();
+      const seatConflict = e.code === 'seats_unavailable';
+      setTimeout(function () {
+        window.location.href = seatConflict
+          ? App.url('customer/trip.html?from=' + t.from + '&to=' + t.to + '&date=' + t.date + '&id=' + encodeURIComponent(t.id) + '&pax=' + draft.seats.length)
+          : App.url('customer/search.html?from=' + t.from + '&to=' + t.to + '&date=' + t.date);
+      }, 1400);
+    }
+    return;
+  }
   App.draft.clear();
   window.location.href = App.url('customer/confirmation.html?ref=' + encodeURIComponent(saved.ref));
 }

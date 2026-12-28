@@ -142,7 +142,12 @@ if ($method !== 'GET') {
 }
 
 // A missing/invalid customer session must not prevent public schedule search.
+$hadCustomerSession = !empty($_SESSION['customer_id']);
 $customer = api_optional_customer($db);
+// Keep the lock when an invalid session was cleared so that cleanup persists.
+if ($customer || !$hadCustomerSession) {
+    api_release_session_lock();
+}
 $agencies = $db->query('SELECT agency_id,name,status,transport_type FROM agencies')->fetchAll();
 $agencies = array_map(fn(array $row) => [
     'id' => (string)$row['agency_id'],
@@ -176,25 +181,22 @@ $blocks = array_map(fn(array $row) => [
     'id' => (string)$row['trip_key'],
 ], $blocks);
 
-// Only aggregate seat numbers are needed to render availability. Do not send
-// booking references, passenger/contact data, payment state, or other users' JSON.
+// Project only the trip identity and seat array. Passenger manifests, contact
+// details, payment state, and booking references stay out of the application
+// response while availability is assembled in PHP.
 $occupiedMap = [];
-foreach ($db->query(
-    "SELECT booking_json FROM agency_bookings " .
+$occupancyQuery = $db->query(
+    "SELECT booking_json->'trip'->>'id' AS trip_id, " .
+    "booking_json->'trip'->>'date' AS trip_date, " .
+    "booking_json->'trip'->>'from' AS from_city, booking_json->'trip'->>'to' AS to_city, " .
+    "booking_json->'seats' AS seats FROM agency_bookings " .
     "WHERE booking_json->>'status' IS NULL OR booking_json->>'status'<>'cancelled'"
-)->fetchAll() as $row) {
-    $booking = json_decode((string)$row['booking_json'], true);
-    if (!is_array($booking) || ($booking['status'] ?? '') === 'cancelled') {
-        continue;
-    }
-    $trip = $booking['trip'] ?? [];
-    if (!is_array($trip)) {
-        continue;
-    }
-    $id = (string)($trip['id'] ?? '');
-    $date = (string)($trip['date'] ?? '');
-    $from = (string)($trip['from'] ?? '');
-    $to = (string)($trip['to'] ?? '');
+);
+foreach ($occupancyQuery->fetchAll() as $row) {
+    $id = (string)$row['trip_id'];
+    $date = (string)$row['trip_date'];
+    $from = (string)$row['from_city'];
+    $to = (string)$row['to_city'];
     if ($id === '' || $date === '' || $from === '' || $to === '') {
         continue;
     }
@@ -202,7 +204,11 @@ foreach ($db->query(
     if (!isset($occupiedMap[$key])) {
         $occupiedMap[$key] = ['id' => $id, 'date' => $date, 'from' => $from, 'to' => $to, 'seats' => []];
     }
-    foreach (($booking['seats'] ?? []) as $seat) {
+    $seats = json_decode((string)$row['seats'], true);
+    if (!is_array($seats)) {
+        continue;
+    }
+    foreach ($seats as $seat) {
         if ((is_int($seat) || (is_string($seat) && ctype_digit($seat))) && (int)$seat > 0) {
             $occupiedMap[$key]['seats'][(int)$seat] = true;
         }

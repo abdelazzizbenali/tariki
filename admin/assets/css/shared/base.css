@@ -1,4 +1,11 @@
 /* ===== التنسيق الأساسي المشترك (RTL، وضع فاتح وداكن) ===== */
+@font-face {
+  font-family: 'Cairo';
+  src: url('/shared/fonts/cairo-arabic.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
 :root {
   --navy: #123B5D; --teal: #20A4A8; --amber: #F4A261;
   --bg: #F7FAFC; --surface: #FFFFFF; --surface-2: #EEF3F7;
