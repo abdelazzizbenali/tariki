@@ -1,7 +1,7 @@
 /* Server-backed administration state. Browser storage is never authoritative. */
 (function () {
   const TYPES = { train: 'قطار', bus: 'حافلة', taxi: 'سيارة أجرة جماعية' };
-  let state = { users: [], agencies: [], rules: [], trips: [], bookings: [], routes: [], complaints: [], settings: {}, log: [], staffAccounts: [], staff: null, 'transport-admin-cities': [] };
+  let state = { users: [], agencies: [], rules: [], trips: [], bookings: [], routes: [], complaints: [], settings: {}, log: [], staffAccounts: [], recoveryRequests: [], staff: null, 'transport-admin-cities': [] };
   let raw = {};
   const PUBLIC_BASE_URL = new URL('../../../../', document.currentScript.src);
   const LOGIN_URL = new URL('customer/login.html', PUBLIC_BASE_URL).href;
@@ -100,6 +100,7 @@
       state.bookings.push({ ref: b.ref, userId: String(b.customerId || ''), tripId: id, seats: n, amount: Number(b.total) || 0, status: b.status || 'confirmed', cancelReason: b.cancelReason || '', createdAt: b.createdAt || b.created_at || '', payment: b.payment || 'cash', paymentStatus: b.paymentStatus || 'unpaid', fromTraveler: true });
     });
     state.settings = Object.keys(object(rec.settings)).length ? object(rec.settings) : { serviceFee: 3, cancelPolicy: 'flexible', cancelWindowHours: 24, payments: { cib: true, edahabia: true, cash: true } };
+    state.recoveryRequests = array(raw.recoveryRequests).filter(r => r && typeof r === 'object');
     state['transport-admin-cities'] = array(rec.cities); state.complaints = array(rec.complaints); state.log = array(rec.log);
   }
 
@@ -160,6 +161,13 @@
   }
   async function staffAccount(input) { return request(Object.assign({ action: 'staff_account' }, input)); }
   async function issueActivation(input) { return request(Object.assign({ action: 'issue_activation' }, input)); }
+  async function reviewRecovery(requestId, decision, note) {
+    const data = await request({ action: 'recovery_request_review', requestId, decision, note: note || '' });
+    if (data.request) {
+      state.recoveryRequests = get('recoveryRequests').map(r => r.id === data.request.id ? data.request : r);
+    }
+    return data;
+  }
   async function confirmPayment(ref, reference) {
     const data = await request({ action: 'confirm_payment', ref, reference });
     const b = get('bookings').find(x => x.ref === ref);
@@ -173,6 +181,6 @@
     sync: load, syncComplaints() { return load(); }, userBookings: id => get('bookings').filter(b => b.userId === String(id)),
     agencyAccount: (id, email) => request({ action: 'agency_account', id, email }),
     removeAgencyAccount: id => request({ action: 'remove_agency_account', id }),
-    issueActivation
+    issueActivation, reviewRecovery
   };
 })();

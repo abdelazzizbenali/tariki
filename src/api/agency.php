@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/booking.php';
+require_once __DIR__ . '/recovery.php';
 
 $db = api_db();
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($_GET['action'] ?? '') === 'status') {
@@ -64,35 +65,49 @@ if ($action === 'activate') {
 }
 
 if ($action === 'reset') {
-    api_rate_limit('agency_reset', (string)($body['email'] ?? ''), 5, 900);
-    $agency = agency_by_email($db, api_email($body['email'] ?? ''));
+    $email = api_email($body['email'] ?? '');
     $password = (string)($body['password'] ?? '');
-    if (!$agency || empty($agency['password_hash'])) {
+    $token = $body['token'] ?? $body['code'] ?? '';
+    api_rate_limit('agency_reset', $email, 5, 900);
+    if (!api_valid_password($password)) {
+        api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
+    }
+    $agency = agency_by_email($db, $email);
+    $info = api_token_account($db, $token, 'recovery');
+    if (!$agency || empty($agency['password_hash']) || !$info ||
+        (string)$info['account_type'] !== 'agency' || (string)$info['account_id'] !== (string)$agency['agency_id']) {
         api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
     }
-    if (!api_valid_password($password)) {
-        api_error(422, 'كلمة المرور يجب أن تكون بين 8 و72 حرفاً.');
+    try {
+        if (!recovery_token_is_approved($db, $info, $token, $email)) {
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        $hash = api_password_hash($password);
+        $db->beginTransaction();
+        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1 FOR UPDATE');
+        $q->execute([(string)$agency['agency_id'], $email]);
+        $account = $q->fetch();
+        if (!$account || empty($account['password_hash'])) {
+            $db->rollBack();
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        api_consume_token($db, 'agency', (string)$account['agency_id'], 'recovery', $token);
+        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
+            ->execute([$hash, (string)$account['agency_id']]);
+        api_revoke_tokens($db, 'agency', (string)$account['agency_id']);
+        $db->commit();
+        api_out(200, ['ok' => true]);
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi agency password reset failed: ' . $e->getMessage());
+        api_error(500, 'تعذر تغيير كلمة المرور. حاول مرة أخرى.');
     }
-    api_consume_token($db, 'agency', (string)$agency['agency_id'], 'recovery', $body['token'] ?? $body['code'] ?? '');
-    $hash = api_password_hash($password);
-    api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')
-        ->execute([$hash, (string)$agency['agency_id']]);
-    api_revoke_tokens($db, 'agency', (string)$agency['agency_id']);
-    api_out(200, ['ok' => true]);
 }
 
-if ($action === 'recovery_request') {
-    api_rate_limit('agency_recovery', (string)($body['email'] ?? ''), 3, 3600);
-    $email = api_email($body['email'] ?? '');
-    $agency = agency_by_email($db, $email);
-    if ($agency && !empty($agency['password_hash'])) {
-        try {
-            api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
-        } catch (Throwable $e) {
-            error_log('Tariqi agency recovery failed: ' . $e->getMessage());
-        }
-    }
-    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
+if ($action === 'recovery_request' || $action === 'recovery_status') {
+    recovery_handle_public($db, $body, $action, 'agency_recovery');
 }
 
 $agency = api_require_agency($db);

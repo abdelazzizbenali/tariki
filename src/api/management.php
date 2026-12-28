@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/booking.php';
+require_once __DIR__ . '/recovery.php';
 
 $db = api_db();
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($_GET['action'] ?? '') === 'status') {
@@ -93,35 +94,49 @@ if ($action === 'activate') {
 }
 
 if ($action === 'reset') {
-    api_rate_limit('staff_reset', (string)($body['email'] ?? ''), 5, 900);
-    $staff = management_staff_by_email($db, api_email($body['email'] ?? ''));
+    $email = api_email($body['email'] ?? '');
     $password = (string)($body['password'] ?? '');
-    if (!$staff || empty($staff['password_hash'])) {
+    $token = $body['token'] ?? $body['code'] ?? '';
+    api_rate_limit('staff_reset', $email, 5, 900);
+    if (!api_valid_password($password)) {
+        api_error(422, 'كلمة المرور الجديدة يجب أن تكون بين 8 و72 حرفاً.');
+    }
+    $staff = management_staff_by_email($db, $email);
+    $info = api_token_account($db, $token, 'recovery');
+    if (!$staff || empty($staff['password_hash']) || !$info ||
+        (string)$info['account_type'] !== 'staff' || (string)$info['account_id'] !== (string)$staff['staff_id']) {
         api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
     }
-    if (!api_valid_password($password)) {
-        api_error(422, 'كلمة المرور يجب أن تكون بين 8 و72 حرفاً.');
+    try {
+        if (!recovery_token_is_approved($db, $info, $token, $email)) {
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        $hash = api_password_hash($password);
+        $db->beginTransaction();
+        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1 FOR UPDATE');
+        $q->execute([(string)$staff['staff_id'], $email]);
+        $account = $q->fetch();
+        if (!$account || empty($account['password_hash'])) {
+            $db->rollBack();
+            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        }
+        api_consume_token($db, 'staff', (string)$account['staff_id'], 'recovery', $token);
+        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
+            ->execute([$hash, (string)$account['staff_id']]);
+        api_revoke_tokens($db, 'staff', (string)$account['staff_id']);
+        $db->commit();
+        api_out(200, ['ok' => true]);
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi staff password reset failed: ' . $e->getMessage());
+        api_error(500, 'تعذر تغيير كلمة المرور. حاول مرة أخرى.');
     }
-    api_consume_token($db, 'staff', (string)$staff['staff_id'], 'recovery', $body['token'] ?? $body['code'] ?? '');
-    $hash = api_password_hash($password);
-    api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')
-        ->execute([$hash, (string)$staff['staff_id']]);
-    api_revoke_tokens($db, 'staff', (string)$staff['staff_id']);
-    api_out(200, ['ok' => true]);
 }
 
-if ($action === 'recovery_request') {
-    api_rate_limit('staff_recovery', (string)($body['email'] ?? ''), 3, 3600);
-    $email = api_email($body['email'] ?? '');
-    $staff = management_staff_by_email($db, $email);
-    if ($staff && !empty($staff['password_hash'])) {
-        try {
-            api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
-        } catch (Throwable $e) {
-            error_log('Tariqi staff recovery failed: ' . $e->getMessage());
-        }
-    }
-    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
+if ($action === 'recovery_request' || $action === 'recovery_status') {
+    recovery_handle_public($db, $body, $action, 'staff_recovery');
 }
 
 $staff = api_require_staff($db);
@@ -200,8 +215,15 @@ if ($action === 'load') {
     );
     $blocks = $db->query('SELECT agency_id,trip_date,from_city,to_city,trip_key,reason FROM agency_trip_blocks')->fetchAll();
     $records = [];
+    $recoveryRequests = [];
     foreach ($db->query('SELECT record_key,payload FROM management_records')->fetchAll() as $row) {
-        $records[$row['record_key']] = json_decode((string)$row['payload'], true);
+        $payload = json_decode((string)$row['payload'], true);
+        if ($row['record_key'] === 'recovery_requests') {
+            // Keep requester details out of the generic records payload.
+            $recoveryRequests = is_array($payload) ? array_values(array_filter($payload, 'is_array')) : [];
+            continue;
+        }
+        $records[$row['record_key']] = $payload;
     }
     api_out(200, [
         'ok' => true,
@@ -211,6 +233,7 @@ if ($action === 'load') {
         'blocks' => $blocks,
         'bookings' => $bookings,
         'records' => $records,
+        'recoveryRequests' => array_map('recovery_admin_request', $recoveryRequests),
         'staffAccounts' => $staffAccounts,
         'staff' => api_public_staff($staff),
     ]);
@@ -302,6 +325,95 @@ if ($action === 'update_booking') {
 
 if ($staff['role'] !== 'admin') {
     api_error(403, 'العملية غير متاحة.');
+}
+
+if ($action === 'recovery_request_review') {
+    $requestId = trim((string)($body['requestId'] ?? ''));
+    $decision = (string)($body['decision'] ?? '');
+    $note = trim((string)($body['note'] ?? ''));
+    if (!preg_match('/^[a-f0-9]{32}$/', $requestId) || !in_array($decision, ['accept', 'decline'], true) || mb_strlen($note) > 500) {
+        api_error(422, 'بيانات مراجعة طلب الاستعادة غير صالحة.');
+    }
+    $ownsTransaction = !$db->inTransaction();
+    if ($ownsTransaction) {
+        $db->beginTransaction();
+    }
+    try {
+        $requests = recovery_requests_lock($db);
+        $index = null;
+        foreach ($requests as $i => $request) {
+            if ((string)($request['id'] ?? '') === $requestId) {
+                $index = $i;
+                break;
+            }
+        }
+        if ($index === null) {
+            recovery_fail(404, 'طلب الاستعادة غير موجود.', 'recovery_request_not_found');
+        }
+        $request = $requests[$index];
+        $previousStatus = recovery_status($request);
+        if ($decision === 'decline' && $previousStatus !== 'pending') {
+            recovery_fail(409, 'لا يمكن رفض طلب سبق مراجعته.', 'recovery_request_reviewed');
+        }
+        if ($decision === 'accept' && !in_array($previousStatus, ['pending', 'accepted'], true)) {
+            recovery_fail(409, 'لا يمكن قبول هذا الطلب.', 'recovery_request_reviewed');
+        }
+
+        $recovery = null;
+        $now = date(DATE_ATOM);
+        if ($decision === 'accept') {
+            $account = recovery_find_account_by_identity(
+                $db,
+                (string)$request['accountType'],
+                (string)$request['accountId'],
+                api_email($request['email'] ?? '')
+            );
+            if ($account === null || $account['passwordHash'] === '') {
+                recovery_fail(409, 'الحساب غير مؤهل لاستعادة كلمة المرور.', 'recovery_account_unavailable');
+            }
+            $token = api_issue_token($db, $account['accountType'], $account['accountId'], 'recovery');
+            // Store only a hash for reset-time approval; never expose it in lists.
+            $request['recoveryTokenHash'] = api_token_hash($token['token']);
+            // Only the authenticated admin response contains the reset link.
+            $recovery = [
+                'link' => api_account_link($account['accountType'], $account['email'], $token['token'], 'reset'),
+                'expiresAt' => $token['expiresAt'],
+            ];
+            $request['status'] = 'accepted';
+            $request['linkIssuedAt'] = $now;
+        } else {
+            $request['status'] = 'declined';
+        }
+        if ($previousStatus === 'pending') {
+            $request['reviewedAt'] = $now;
+        }
+        $request['reviewedBy'] = (string)$staff['staff_id'];
+        $request['reviewedByName'] = (string)$staff['name'];
+        $request['reviewNote'] = $note;
+        $requests[$index] = $request;
+        recovery_requests_save($db, $requests);
+        $logAction = $decision === 'decline' ? 'رفض' : ($previousStatus === 'accepted' ? 'إعادة إصدار رابط' : 'قبول');
+        management_log($db, $staff, $logAction . ' طلب استعادة كلمة المرور ' . (string)$request['reference']);
+        if ($ownsTransaction) {
+            $db->commit();
+        }
+        api_out(200, [
+            'ok' => true,
+            'request' => recovery_admin_request($request),
+            'recovery' => $recovery,
+        ]);
+    } catch (RecoveryException $e) {
+        if ($ownsTransaction && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        api_error($e->status, $e->getMessage(), $e->errorCode);
+    } catch (Throwable $e) {
+        if ($ownsTransaction && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi recovery review failed: ' . $e->getMessage());
+        api_error(500, 'تعذر مراجعة طلب الاستعادة. حاول مرة أخرى.');
+    }
 }
 
 if ($action === 'log_event') {
@@ -792,7 +904,7 @@ if ($action === 'issue_activation') {
             api_error(409, 'الحساب مفعّل مسبقاً؛ لا حاجة إلى رابط تفعيل جديد.', 'account_activated');
         }
         $token = api_issue_token($db, $type, $accountId, 'activation');
-        management_log($db, $staff, 'إعادة إرسال تفعيل حساب ' . $accountName);
+        management_log($db, $staff, 'إعادة إصدار رابط تفعيل حساب ' . $accountName);
         $db->commit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) {

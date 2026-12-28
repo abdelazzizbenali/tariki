@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/booking.php';
+require_once __DIR__ . '/recovery.php';
 
 $db = api_db();
 $body = api_input();
@@ -355,33 +356,8 @@ if ($action === 'change_password') {
     api_error(401, 'سجّل الدخول أولاً.');
 }
 
-if ($action === 'recovery_request') {
-    api_rate_limit('account_recovery', (string)($body['email'] ?? '') . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 3, 3600);
-    $email = api_email($body['email'] ?? '');
-    $customer = auth_customer_by_email($db, $email);
-    try {
-        if ($customer) {
-            api_issue_token($db, 'customer', (string)$customer['customer_id'], 'recovery');
-        } else {
-            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
-            $q->execute([$email]);
-            $staff = $q->fetch();
-            if ($staff && !empty($staff['password_hash'])) {
-                api_issue_token($db, 'staff', (string)$staff['staff_id'], 'recovery');
-            } else {
-                $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
-                $q->execute([$email]);
-                $agency = $q->fetch();
-                if ($agency && !empty($agency['password_hash'])) {
-                    api_issue_token($db, 'agency', (string)$agency['agency_id'], 'recovery');
-                }
-            }
-        }
-    } catch (Throwable $e) {
-        error_log('Tariqi account recovery failed: ' . $e->getMessage());
-    }
-    // Do not reveal whether an email address is registered.
-    api_out(200, ['ok' => true, 'message' => 'خدمة استعادة كلمة المرور عبر البريد غير مفعّلة. تواصل مع مدير المنصة.']);
+if ($action === 'recovery_request' || $action === 'recovery_status') {
+    recovery_handle_public($db, $body, $action, 'account_recovery');
 }
 
 if ($action === 'reset_password') {
@@ -398,44 +374,65 @@ if ($action === 'reset_password') {
     }
     $type = (string)$info['account_type'];
     $id = (string)$info['account_id'];
-    $hash = api_password_hash($password);
-    if ($type === 'customer') {
-        $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? AND email=? LIMIT 1');
-        $q->execute([(int)$id, $email]);
-        $account = $q->fetch();
-        if (!$account || empty($account['password_hash'])) {
+    try {
+        // Tokens issued before admin review, or for another request, are invalid.
+        if (!recovery_token_is_approved($db, $info, $token, $email)) {
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
-        api_consume_token($db, 'customer', $id, 'recovery', $token);
-        api_prepare($db, 'UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$id]);
-        api_revoke_tokens($db, 'customer', $id);
-        api_out(200, ['ok' => true, 'kind' => 'user']);
-    }
-    if ($type === 'staff') {
-        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
-        $q->execute([$id, $email]);
-        $account = $q->fetch();
-        if (!$account || empty($account['password_hash'])) {
-            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        $hash = api_password_hash($password);
+        // Consume the token, change the password and revoke old links together.
+        $db->beginTransaction();
+        if ($type === 'customer') {
+            $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? AND email=? LIMIT 1 FOR UPDATE');
+            $q->execute([(int)$id, $email]);
+            $account = $q->fetch();
+            if (!$account || empty($account['password_hash'])) {
+                $db->rollBack();
+                api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+            }
+            api_consume_token($db, 'customer', $id, 'recovery', $token);
+            api_prepare($db, 'UPDATE customers SET password_hash=? WHERE customer_id=?')->execute([$hash, (int)$id]);
+            api_revoke_tokens($db, 'customer', $id);
+            $db->commit();
+            api_out(200, ['ok' => true, 'kind' => 'user']);
         }
-        api_consume_token($db, 'staff', $id, 'recovery', $token);
-        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
-        api_revoke_tokens($db, 'staff', $id);
-        api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
-    }
-    if ($type === 'agency') {
-        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
-        $q->execute([$id, $email]);
-        $account = $q->fetch();
-        if (!$account || empty($account['password_hash'])) {
-            api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+        if ($type === 'staff') {
+            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1 FOR UPDATE');
+            $q->execute([$id, $email]);
+            $account = $q->fetch();
+            if (!$account || empty($account['password_hash'])) {
+                $db->rollBack();
+                api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+            }
+            api_consume_token($db, 'staff', $id, 'recovery', $token);
+            api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+            api_revoke_tokens($db, 'staff', $id);
+            $db->commit();
+            api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
         }
-        api_consume_token($db, 'agency', $id, 'recovery', $token);
-        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
-        api_revoke_tokens($db, 'agency', $id);
-        api_out(200, ['ok' => true, 'kind' => 'agency']);
+        if ($type === 'agency') {
+            $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1 FOR UPDATE');
+            $q->execute([$id, $email]);
+            $account = $q->fetch();
+            if (!$account || empty($account['password_hash'])) {
+                $db->rollBack();
+                api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
+            }
+            api_consume_token($db, 'agency', $id, 'recovery', $token);
+            api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+            api_revoke_tokens($db, 'agency', $id);
+            $db->commit();
+            api_out(200, ['ok' => true, 'kind' => 'agency']);
+        }
+        $db->rollBack();
+        api_error(400, 'الرابط أو الرمز غير صالح.', 'invalid_token');
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi password reset failed: ' . $e->getMessage());
+        api_error(500, 'تعذر تغيير كلمة المرور. حاول مرة أخرى.');
     }
-    api_error(400, 'الرابط أو الرمز غير صالح.', 'invalid_token');
 }
 
 if ($action === 'add_booking') {
