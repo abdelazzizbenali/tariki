@@ -577,8 +577,21 @@ const App = (function () {
     '</article>';
   }
 
+  function networkEndpoint() {
+    const endpoint = new URL(url('api/network.php'));
+    const page = window.location.pathname.split('/').pop();
+    const scopes = {
+      'home.html': 'session', 'about.html': 'session', 'terms.html': 'session',
+      'profile.html': 'session', '404.html': 'session', 'checkout.html': 'checkout',
+      'bookings.html': 'bookings', 'help.html': 'help'
+    };
+    if (scopes[page]) endpoint.searchParams.set('scope', scopes[page]);
+    // Confirmation only needs the requested ticket and the current session.
+    if (page === 'confirmation.html') endpoint.searchParams.set('ref', params().get('ref') || '');
+    return endpoint.href;
+  }
   async function refreshNetwork() {
-    const r=await fetch(url('api/network.php'),{credentials:'same-origin',cache:'no-store'});
+    const r=await fetch(networkEndpoint(),{credentials:'same-origin',cache:'no-store'});
     const d=await r.json();if(!r.ok || d.ok === false)throw new Error(d.message||'تعذر تحميل بيانات النظام.');
     serverUser = d.user || null;
     serverAuthenticated = d.authenticated === true && Boolean(d.user);

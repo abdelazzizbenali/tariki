@@ -7,10 +7,47 @@ require_once __DIR__ . '/booking.php';
 $db = api_db();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+function network_empty_payload(): array
+{
+    return [
+        'ok' => true,
+        'complaints' => [],
+        'routes' => [],
+        'agencies' => [],
+        'rules' => [],
+        'blocks' => [],
+        'seatOccupancy' => [],
+        'own' => [],
+        'authenticated' => false,
+        'user' => null,
+        'settings' => null,
+    ];
+}
+
+function network_own_bookings(PDO $db, int $customerId): array
+{
+    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
+    $q->execute([$customerId]);
+    return array_values(array_filter(array_map(
+        fn(array $row) => json_decode((string)$row['booking_json'], true),
+        $q->fetchAll()
+    ), 'is_array'));
+}
+
+function network_filter_complaints(array $complaints, int $customerId): array
+{
+    return array_values(array_filter($complaints, fn($complaint) =>
+        is_array($complaint) && (string)($complaint['userId'] ?? '') === (string)$customerId
+    ));
+}
+
 if ($method === 'POST') {
     $body = api_input();
     $action = (string)($body['action'] ?? '');
     $customer = api_require_customer($db);
+    // These POST actions only read the session; their database row locks provide
+    // concurrency control without holding the session file lock.
+    api_release_session_lock();
 
     if ($action === 'complaint') {
         $text = trim((string)($body['text'] ?? ''));
@@ -148,6 +185,54 @@ $customer = api_optional_customer($db);
 if ($customer || !$hadCustomerSession) {
     api_release_session_lock();
 }
+
+// Scoped responses keep the same shape for App.refreshNetwork while avoiding
+// unrelated schedule, booking, and management data on account-focused pages.
+$scope = $_GET['scope'] ?? '';
+if (!is_string($scope)) {
+    api_error(400, 'نطاق البيانات غير صالح.');
+}
+$hasTicketRef = array_key_exists('ref', $_GET);
+if ($hasTicketRef) {
+    $scope = 'ticket';
+}
+$validScopes = ['session', 'checkout', 'bookings', 'help', 'ticket'];
+if ($scope !== '' && !in_array($scope, $validScopes, true)) {
+    api_error(400, 'نطاق البيانات غير صالح.');
+}
+if ($scope !== '') {
+    $payload = network_empty_payload();
+    if ($customer) {
+        $customerId = (int)$customer['customer_id'];
+        $payload['authenticated'] = true;
+        $payload['user'] = api_public_user($db, $customer);
+        if ($scope === 'checkout') {
+            $settings = api_management_payload($db, 'settings', []);
+            $payload['settings'] = is_array($settings) ? $settings : null;
+        } elseif ($scope === 'bookings') {
+            $payload['own'] = network_own_bookings($db, $customerId);
+        } elseif ($scope === 'help') {
+            $allComplaints = api_management_payload($db, 'complaints', []);
+            $payload['complaints'] = network_filter_complaints(is_array($allComplaints) ? $allComplaints : [], $customerId);
+        } elseif ($scope === 'ticket') {
+            $ref = isset($_GET['ref']) && is_string($_GET['ref']) ? trim($_GET['ref']) : '';
+            if (preg_match('/^[A-Za-z0-9_-]{1,80}$/', $ref)) {
+                $q = api_prepare($db,
+                    'SELECT booking_json FROM agency_bookings ' .
+                    'WHERE booking_ref=? AND customer_id=? LIMIT 1'
+                );
+                $q->execute([$ref, $customerId]);
+                $raw = $q->fetchColumn();
+                $booking = $raw ? json_decode((string)$raw, true) : null;
+                if (is_array($booking)) {
+                    $payload['own'] = [$booking];
+                }
+            }
+        }
+    }
+    api_out(200, $payload);
+}
+
 $agencies = $db->query('SELECT agency_id,name,status,transport_type FROM agencies')->fetchAll();
 $agencies = array_map(fn(array $row) => [
     'id' => (string)$row['agency_id'],
@@ -233,14 +318,10 @@ foreach ($db->query(
 $own = [];
 $complaints = [];
 if ($customer) {
-    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
-    $q->execute([(int)$customer['customer_id']]);
-    $own = array_values(array_filter(array_map(fn(array $row) => json_decode((string)$row['booking_json'], true), $q->fetchAll()), 'is_array'));
+    $customerId = (int)$customer['customer_id'];
+    $own = network_own_bookings($db, $customerId);
     $allComplaints = $management['complaints'] ?? [];
-    if (!is_array($allComplaints)) {
-        $allComplaints = [];
-    }
-    $complaints = array_values(array_filter($allComplaints, fn($complaint) => is_array($complaint) && (string)($complaint['userId'] ?? '') === (string)$customer['customer_id']));
+    $complaints = network_filter_complaints(is_array($allComplaints) ? $allComplaints : [], $customerId);
 }
 $settings = $management['settings'] ?? null;
 $routes = $management['routes'] ?? [];
