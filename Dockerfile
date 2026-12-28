@@ -14,7 +14,7 @@ COPY src ./src
 
 # Copy only browser files and public API wrappers into the web root.
 WORKDIR /var/www/html
-COPY .htaccess index.html 404.html ./
+COPY .htaccess index.html 404.html favicon.ico ./
 COPY api ./api
 COPY customer ./customer
 COPY agency ./agency
