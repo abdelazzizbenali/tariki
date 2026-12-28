@@ -179,7 +179,10 @@ $blocks = array_map(fn(array $row) => [
 // Only aggregate seat numbers are needed to render availability. Do not send
 // booking references, passenger/contact data, payment state, or other users' JSON.
 $occupiedMap = [];
-foreach ($db->query('SELECT booking_json FROM agency_bookings')->fetchAll() as $row) {
+foreach ($db->query(
+    "SELECT booking_json FROM agency_bookings " .
+    "WHERE booking_json->>'status' IS NULL OR booking_json->>'status'<>'cancelled'"
+)->fetchAll() as $row) {
     $booking = json_decode((string)$row['booking_json'], true);
     if (!is_array($booking) || ($booking['status'] ?? '') === 'cancelled') {
         continue;
@@ -211,20 +214,30 @@ $seatOccupancy = array_values(array_map(function (array $entry) {
     return $entry;
 }, $occupiedMap));
 
+// Load the three JSON settings records together instead of making a separate
+// database round trip for each one.
+$management = [];
+foreach ($db->query(
+    "SELECT record_key,payload FROM management_records " .
+    "WHERE record_key IN ('complaints','settings','routes')"
+)->fetchAll() as $row) {
+    $management[$row['record_key']] = json_decode((string)$row['payload'], true);
+}
+
 $own = [];
 $complaints = [];
 if ($customer) {
     $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE customer_id=? ORDER BY created_at DESC');
     $q->execute([(int)$customer['customer_id']]);
     $own = array_values(array_filter(array_map(fn(array $row) => json_decode((string)$row['booking_json'], true), $q->fetchAll()), 'is_array'));
-    $allComplaints = api_management_payload($db, 'complaints', []);
+    $allComplaints = $management['complaints'] ?? [];
     if (!is_array($allComplaints)) {
         $allComplaints = [];
     }
     $complaints = array_values(array_filter($allComplaints, fn($complaint) => is_array($complaint) && (string)($complaint['userId'] ?? '') === (string)$customer['customer_id']));
 }
-$settings = api_management_payload($db, 'settings', null);
-$routes = api_management_payload($db, 'routes', []);
+$settings = $management['settings'] ?? null;
+$routes = $management['routes'] ?? [];
 if (!is_array($routes)) {
     $routes = [];
 }
