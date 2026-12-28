@@ -3,6 +3,54 @@
   await DB.load();
   if (!Layout.init('settings')) return;
   const $ = id => document.getElementById(id);
+  let activationPanel = null;
+
+  function ensureActivationPanel() {
+    if (activationPanel) return activationPanel;
+    activationPanel = document.createElement('div');
+    activationPanel.id = 'activation-panel';
+    activationPanel.className = 'block';
+    activationPanel.hidden = true;
+    activationPanel.innerHTML =
+      '<h3>رابط التفعيل لمرة واحدة</h3>' +
+      '<p class="muted">انسخ الرابط وأرسله إلى صاحب الحساب. لا يُحفظ الرابط في المتصفح.</p>' +
+      '<div class="field"><label for="activation-url">رابط التفعيل</label>' +
+      '<input id="activation-url" class="ltr" readonly autocomplete="off" spellcheck="false"></div>' +
+      '<div class="drawer-actions"><button type="button" class="btn" id="copy-activation">نسخ الرابط</button>' +
+      '<button type="button" class="btn btn-outline" id="close-activation">إغلاق</button></div>';
+    $('staff-list').parentNode.insertBefore(activationPanel, $('staff-list'));
+    $('copy-activation').addEventListener('click', copyActivation);
+    $('close-activation').addEventListener('click', hideActivation);
+    return activationPanel;
+  }
+  function showActivation(data) {
+    const link = data && data.activation && data.activation.link;
+    if (typeof link !== 'string' || !link) return false;
+    ensureActivationPanel();
+    $('activation-url').value = link;
+    activationPanel.hidden = false;
+    return true;
+  }
+  function hideActivation() {
+    if (!activationPanel) return;
+    activationPanel.hidden = true;
+    $('activation-url').value = '';
+  }
+  async function copyActivation() {
+    const input = $('activation-url');
+    if (!input.value) return;
+    input.focus(); input.select();
+    let copied = false;
+    try {
+      if (window.navigator.clipboard && window.navigator.clipboard.writeText) {
+        await window.navigator.clipboard.writeText(input.value); copied = true;
+      } else if (document.execCommand) {
+        copied = document.execCommand('copy');
+      }
+    } catch (error) { copied = false; }
+    UI.toast(copied ? 'تم نسخ رابط التفعيل.' : 'تم تحديد الرابط؛ انسخه يدوياً.', copied ? '' : 'error');
+  }
+
   const PAYMENTS = { cib: 'بطاقة CIB', edahabia: 'الذهبية (بريد الجزائر)', cash: 'الدفع عند المحطة' };
   const stored = DB.get('settings');
   const s = Object.assign({ serviceFee: 3, cancelPolicy: 'flexible', cancelWindowHours: 24, payments: {} }, Array.isArray(stored) ? {} : stored);
@@ -15,9 +63,32 @@
   }
   function renderStaff() {
     const list = DB.get('staffAccounts');
-    $('staff-list').innerHTML = list.length ? list.map(x => '<div class="log-item"><strong>' + UI.esc(x.name) + '</strong> — ' + UI.esc(x.role === 'admin' ? 'مدير' : 'محطة ' + (x.city || '')) + '<br><span class="ltr">' + UI.esc(x.email) + '</span> · ' + (x.active ? (x.accountActive ? 'مفعّل' : 'بانتظار التفعيل') : 'موقوف') + '</div>').join('') : '<div class="state-box">لا توجد حسابات موظفين.</div>';
+    $('staff-list').innerHTML = list.length ? list.map(x => {
+      const status = x.active ? (x.accountActive ? 'مفعّل' : 'بانتظار التفعيل') : 'موقوف';
+      const activation = x.active && !x.accountActive ?
+        '<button type="button" class="btn btn-outline" data-issue-activation="' + UI.esc(x.id) + '">إنشاء رابط التفعيل</button>' : '';
+      return '<div class="log-item"><strong>' + UI.esc(x.name) + '</strong> — ' + UI.esc(x.role === 'admin' ? 'مدير' : 'محطة ' + (x.city || '')) + '<br><span class="ltr">' + UI.esc(x.email) + '</span> · ' + status + (activation ? '<br>' + activation : '') + '</div>';
+    }).join('') : '<div class="state-box">لا توجد حسابات موظفين.</div>';
   }
   renderLog(); renderStaff();
+
+  $('staff-list').addEventListener('click', async event => {
+    const button = event.target.closest('[data-issue-activation]');
+    if (!button) return;
+    const account = DB.get('staffAccounts').find(x => x.id === button.dataset.issueActivation);
+    if (!account) return;
+    button.disabled = true;
+    try {
+      const data = await DB.issueActivation({ accountType: 'staff', id: account.id, email: account.email });
+      if (!showActivation(data)) throw new Error('لم يعد الخادم رابط تفعيل.');
+      await DB.load(); renderStaff();
+      UI.toast('تم إنشاء رابط التفعيل لمرة واحدة.');
+    } catch (error) {
+      UI.toast(error.message || 'تعذر إنشاء رابط التفعيل.', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   $('settings-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -45,7 +116,8 @@
       if (existing) input.id = existing.id;
       const data = await DB.staffAccount(input);
       await DB.load(); renderStaff(); renderLog(); e.target.reset();
-      UI.toast(data.activation ? 'تم إنشاء الحساب؛ لم يتم إرسال رسالة تفعيل.' : 'تم حفظ حساب الموظف.');
+      if (showActivation(data)) UI.toast('تم إنشاء الحساب؛ انسخ رابط التفعيل أدناه.');
+      else { hideActivation(); UI.toast('تم حفظ حساب الموظف.'); }
     } catch (error) { UI.toast(error.message || 'تعذر إنشاء حساب الموظف.', 'error'); }
   });
 })();
