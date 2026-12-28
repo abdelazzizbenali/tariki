@@ -34,7 +34,7 @@
         </form>
         <section class="card block">
           <h2>حسابات الموظفين</h2>
-          <p class="muted">ينشئ المدير حساباً جديداً دون كلمة مرور؛ يرسل الخادم رابط تفعيل لمرة واحدة. بإدخال بريد حساب معلّق يتم تحديثه وإعادة إرسال التفعيل. يمكن إنشاء مدير أول عبر <span class="ltr">scripts/bootstrap-admin.php</span>.</p>
+          <p class="muted">ينشئ المدير حساباً جديداً دون كلمة مرور؛ يصدر الخادم رابط تفعيل لمرة واحدة يُنسخ ويُسلّم يدوياً، ولا يتم إرسال بريد إلكتروني. بإدخال بريد حساب معلّق يتم تحديثه وإعادة إصدار الرابط. يمكن إنشاء مدير أول عبر <span class="ltr">scripts/bootstrap-admin.php</span>.</p>
           <form id="staff-form" class="grid-2" novalidate>
             <div class="field"><label for="staff-name">الاسم</label><input id="staff-name" required minlength="3" maxlength="160"></div>
             <div class="field"><label for="staff-email">البريد الإلكتروني</label><input id="staff-email" type="email" required class="ltr"></div>
@@ -43,6 +43,11 @@
             <div><button type="submit" class="btn">إنشاء الحساب وإرسال التفعيل</button></div>
           </form>
           <div id="staff-list" class="block"></div>
+        </section>
+        <section class="card block" id="recovery-section">
+          <h2>طلبات استعادة كلمة المرور</h2>
+          <p class="muted">يراجع المدير الطلبات يدوياً. لا يتم إرسال بريد إلكتروني، ولا يظهر رابط الاستعادة إلا في هذه الواجهة بعد القبول.</p>
+          <div id="recovery-list"></div>
         </section>
         <section class="card block"><h2>سجل النشاط</h2><div id="log-list"></div></section>
       </main>

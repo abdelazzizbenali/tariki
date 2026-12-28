@@ -39,8 +39,11 @@ window.Access = (function () {
   function auth(body) { return request(AUTH_URL, body); }
   function session() { return auth({ action: 'session' }); }
   async function login(email, password) { return auth({ action: 'login', email: norm(email), password: password }); }
-  async function recoveryRequest(email) {
-    return auth({ action: 'recovery_request', email: norm(email) });
+  async function recoveryRequest(email, newRequest) {
+    return auth({ action: 'recovery_request', email: norm(email), ...(newRequest ? { newRequest: true } : {}) });
+  }
+  async function recoveryStatus(email) {
+    return auth({ action: 'recovery_status', email: norm(email) });
   }
   async function activate(email, password, token) {
     return auth({ action: 'activate_account', email: norm(email), password: password, token: token || '' });
@@ -112,7 +115,7 @@ window.Access = (function () {
   return {
     classify, resolveKind, displayName, isActivated, activate, verify, reset, changePassword,
     agencyStatus, staffStatus, startSession, endSession, getSession, routeFor, guard,
-    isBanned, norm, login, session, recoveryRequest, cacheSession, request,
+    isBanned, norm, login, session, recoveryRequest, recoveryStatus, cacheSession, request,
     urls: {
       auth: AUTH_URL,
       agency: AGENCY_URL,
