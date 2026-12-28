@@ -26,6 +26,15 @@ header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
+// Release the per-session file lock after a request has finished all session
+// reads/writes. Callers must not modify $_SESSION after releasing the lock.
+function api_release_session_lock(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+}
+
 function api_out(int $status, array $data): void
 {
     http_response_code($status);

@@ -1,19 +1,22 @@
 // ===== سكربت الصفحة الرئيسية =====
 
-document.addEventListener('DOMContentLoaded', async function () {
-  await App.ready;
+document.addEventListener('DOMContentLoaded', function () {
   const host = document.getElementById('searchHost');
   App.renderSearchForm(host, { date: App.todayStr() }, 'sf');
 
+  // These controls use the bundled city catalog, so do not hold the initial
+  // render hostage to the live network response.
   renderRecent();
   renderPopularRoutes();
   setupTypeButtons();
 
-  // إخفاء دعوة إنشاء الحساب إن كان المستخدم مسجلاً
-  if (App.getUser()) {
+  function syncRegistrationCta() {
     const cta = document.getElementById('ctaSection');
-    if (cta) cta.hidden = true;
+    if (cta) cta.hidden = Boolean(App.getUser());
   }
+  syncRegistrationCta();
+  // Correct a stale local identity hint when the authoritative session arrives.
+  App.ready.then(syncRegistrationCta);
 });
 
 // عرض عمليات البحث الأخيرة تحت نموذج البحث
