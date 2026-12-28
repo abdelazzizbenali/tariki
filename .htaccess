@@ -8,6 +8,10 @@ ErrorDocument 404 /404.html
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # The public entry point is the home page, not an authentication guard.
+    # Account pages perform their own login redirects after this rule.
+    RewriteRule ^$ /customer/home.html [R=302,L]
+
     # Keep server implementation, data, CLI scripts, and documentation private.
     RewriteRule ^(?:src|database|scripts|docs|config|vendor|docker|node_modules)(?:/|$) - [F,L]
 
