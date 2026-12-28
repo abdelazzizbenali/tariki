@@ -36,6 +36,18 @@
     activationPanel.hidden = true;
     $('activation-url').value = '';
   }
+  async function refreshStaffAfterActivation() {
+    try {
+      await DB.load();
+      renderStaff();
+      renderLog();
+      return true;
+    } catch (error) {
+      // The issued link is still valid. Keep it visible instead of replacing a
+      // successful response with a misleading activation error.
+      return false;
+    }
+  }
   async function copyActivation() {
     const input = $('activation-url');
     if (!input.value) return;
@@ -77,12 +89,13 @@
     if (!button) return;
     const account = DB.get('staffAccounts').find(x => x.id === button.dataset.issueActivation);
     if (!account) return;
+    hideActivation();
     button.disabled = true;
     try {
       const data = await DB.issueActivation({ accountType: 'staff', id: account.id, email: account.email });
       if (!showActivation(data)) throw new Error('لم يعد الخادم رابط تفعيل.');
-      await DB.load(); renderStaff();
-      UI.toast('تم إنشاء رابط التفعيل لمرة واحدة.');
+      const refreshed = await refreshStaffAfterActivation();
+      UI.toast(refreshed ? 'تم إنشاء رابط التفعيل لمرة واحدة.' : 'تم إنشاء الرابط، لكن تحديث القائمة فشل.', refreshed ? '' : 'error');
     } catch (error) {
       UI.toast(error.message || 'تعذر إنشاء رابط التفعيل.', 'error');
     } finally {
@@ -109,15 +122,23 @@
     if (input.name.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) || (input.role === 'station' && !input.city)) {
       UI.toast('أكمل اسم الموظف وبريده ومدينة المحطة.', 'error'); return;
     }
+    hideActivation();
     try {
       // Reuse a pending fixture/account when the administrator enters its email;
       // this also provides the first-activation path for station accounts.
       const existing = DB.get('staffAccounts').find(x => x.email === input.email);
       if (existing) input.id = existing.id;
       const data = await DB.staffAccount(input);
-      await DB.load(); renderStaff(); renderLog(); e.target.reset();
-      if (showActivation(data)) UI.toast('تم إنشاء الحساب؛ انسخ رابط التفعيل أدناه.');
-      else { hideActivation(); UI.toast('تم حفظ حساب الموظف.'); }
+      const hasActivation = showActivation(data);
+      e.target.reset();
+      const refreshed = await refreshStaffAfterActivation();
+      if (hasActivation) {
+        UI.toast(refreshed ? 'تم إنشاء الحساب؛ انسخ رابط التفعيل أدناه.' : 'تم إنشاء الحساب والرابط، لكن تحديث القائمة فشل.', refreshed ? '' : 'error');
+      } else if (!refreshed) {
+        UI.toast('تم حفظ حساب الموظف، لكن تحديث القائمة فشل.', 'error');
+      } else {
+        UI.toast('تم حفظ حساب الموظف.');
+      }
     } catch (error) { UI.toast(error.message || 'تعذر إنشاء حساب الموظف.', 'error'); }
   });
 })();

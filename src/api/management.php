@@ -609,9 +609,9 @@ if ($action === 'block_trip') {
             $catalog = booking_builtin_catalog();
             $type = $matches[1];
             $operatorIndex = (int)$matches[4];
-            $operator = $catalog[$type]['operators'][$operatorIndex] ?? null;
-            $slots = $catalog[$type]['slots'];
-            $expectedDepart = $slots[$operatorIndex % count($slots)] ?? null;
+            $slot = booking_builtin_slot($catalog[$type], $operatorIndex);
+            $operator = $slot['operator'] ?? null;
+            $expectedDepart = $slot['depart'] ?? null;
             $railValid = $type !== 'train' || (in_array($matches[2], $catalog[$type]['rail'], true) && in_array($matches[3], $catalog[$type]['rail'], true));
             if ($operator === null || $expectedDepart === null || (int)$matches[5] !== $expectedDepart || !$railValid ||
                 $agency['name'] !== $operator || $agency['transport_type'] !== $type || $matches[2] !== $from || $matches[3] !== $to) {
@@ -741,36 +741,66 @@ if ($action === 'agency_account') {
 
 if ($action === 'issue_activation') {
     $type = (string)($body['accountType'] ?? '');
-    $id = (string)($body['id'] ?? '');
+    $id = trim((string)($body['id'] ?? ''));
     $email = api_email($body['email'] ?? '');
-    if ($type === 'agency') {
-        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? OR a.email=? LIMIT 1');
-        $q->execute([$id, $email]);
-        $account = $q->fetch();
-        if (!$account || $account['status'] !== 'approved') {
-            api_error(404, 'حساب الوكالة غير موجود أو غير معتمد.');
-        }
-        $accountId = (string)$account['agency_id'];
-        $accountEmail = (string)$account['email'];
-        $accountName = (string)$account['name'];
-    } elseif ($type === 'staff') {
-        $account = management_staff_by_email($db, $email);
-        if (!$account && $id !== '') {
-            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND active=TRUE');
-            $q->execute([$id]);
-            $account = $q->fetch();
-        }
-        if (!$account) {
-            api_error(404, 'حساب الموظف غير موجود.');
-        }
-        $accountId = (string)$account['staff_id'];
-        $accountEmail = (string)$account['email'];
-        $accountName = (string)$account['name'];
-    } else {
-        api_error(422, 'نوع الحساب غير صالح.');
+    if (!in_array($type, ['agency', 'staff'], true) || $email === '') {
+        api_error(422, 'نوع الحساب أو بريده غير صالح.');
     }
-    $token = api_issue_token($db, $type, $accountId, 'activation');
-    management_log($db, $staff, 'إعادة إرسال تفعيل حساب ' . $accountName);
+    try {
+        $db->beginTransaction();
+        if ($type === 'agency') {
+            if ($id === '') {
+                $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 2 FOR UPDATE');
+                $q->execute([$email]);
+                $accounts = $q->fetchAll();
+            } else {
+                $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1 FOR UPDATE');
+                $q->execute([$id, $email]);
+                $accounts = $q->fetchAll();
+            }
+            if (count($accounts) !== 1 || $accounts[0]['status'] !== 'approved') {
+                $db->rollBack();
+                api_error(404, 'حساب الوكالة غير موجود أو غير معتمد.');
+            }
+            $account = $accounts[0];
+            $accountId = (string)$account['agency_id'];
+            $accountEmail = (string)$account['email'];
+            $accountName = (string)$account['name'];
+        } else {
+            if ($id === '') {
+                $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 2 FOR UPDATE');
+                $q->execute([$email]);
+                $accounts = $q->fetchAll();
+            } else {
+                $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1 FOR UPDATE');
+                $q->execute([$id, $email]);
+                $accounts = $q->fetchAll();
+            }
+            if (count($accounts) !== 1) {
+                $db->rollBack();
+                api_error(404, 'حساب الموظف غير موجود.');
+            }
+            $account = $accounts[0];
+            $accountId = (string)$account['staff_id'];
+            $accountEmail = (string)$account['email'];
+            $accountName = (string)$account['name'];
+        }
+        // Lock and recheck the account so a concurrent activation cannot be
+        // bypassed between the lookup and token insertion.
+        if (!empty($account['password_hash'])) {
+            $db->rollBack();
+            api_error(409, 'الحساب مفعّل مسبقاً؛ لا حاجة إلى رابط تفعيل جديد.', 'account_activated');
+        }
+        $token = api_issue_token($db, $type, $accountId, 'activation');
+        management_log($db, $staff, 'إعادة إرسال تفعيل حساب ' . $accountName);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi activation link failed: ' . $e->getMessage());
+        api_error(500, 'تعذر إنشاء رابط التفعيل. حاول مرة أخرى.');
+    }
     api_out(200, [
         'ok' => true,
         'activation' => $token + ['link' => api_account_link($type, $accountEmail, $token['token'], 'activate')],

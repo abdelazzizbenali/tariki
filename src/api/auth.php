@@ -137,33 +137,49 @@ if ($action === 'activate_account') {
     $type = (string)$info['account_type'];
     $id = (string)$info['account_id'];
     $email = api_email($body['email'] ?? '');
-    if ($type === 'staff') {
-        $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1');
-        $q->execute([$id, $email]);
-        $account = $q->fetch();
-        if (!$account || !empty($account['password_hash'])) {
-            api_error(400, 'رابط التفعيل غير صالح أو الحساب مفعّل مسبقاً.', 'invalid_token');
+    try {
+        // Token consumption, password creation and revocation must succeed or
+        // fail together; otherwise a consumed link can leave a pending account.
+        $db->beginTransaction();
+        if ($type === 'staff') {
+            $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE staff_id=? AND email=? AND active=TRUE LIMIT 1 FOR UPDATE');
+            $q->execute([$id, $email]);
+            $account = $q->fetch();
+            if (!$account || !empty($account['password_hash'])) {
+                $db->rollBack();
+                api_error(400, 'رابط التفعيل غير صالح أو الحساب مفعّل مسبقاً.', 'invalid_token');
+            }
+            api_consume_token($db, 'staff', $id, 'activation', $body['token'] ?? '');
+            $hash = api_password_hash($password);
+            api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
+            api_revoke_tokens($db, 'staff', $id);
+            $db->commit();
+            api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
         }
-        api_consume_token($db, 'staff', $id, 'activation', $body['token'] ?? '');
-        $hash = api_password_hash($password);
-        api_prepare($db, 'UPDATE staff_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE staff_id=?')->execute([$hash, $id]);
-        api_revoke_tokens($db, 'staff', $id);
-        api_out(200, ['ok' => true, 'kind' => $account['role'] === 'admin' ? 'admin' : 'station']);
-    }
-    if ($type === 'agency') {
-        $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1');
-        $q->execute([$id, $email]);
-        $account = $q->fetch();
-        if (!$account || ($account['status'] ?? '') !== 'approved' || !empty($account['password_hash'])) {
-            api_error(400, 'رابط التفعيل غير صالح أو الحساب غير معتمد.', 'invalid_token');
+        if ($type === 'agency') {
+            $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.agency_id=? AND a.email=? LIMIT 1 FOR UPDATE');
+            $q->execute([$id, $email]);
+            $account = $q->fetch();
+            if (!$account || ($account['status'] ?? '') !== 'approved' || !empty($account['password_hash'])) {
+                $db->rollBack();
+                api_error(400, 'رابط التفعيل غير صالح أو الحساب غير معتمد.', 'invalid_token');
+            }
+            api_consume_token($db, 'agency', $id, 'activation', $body['token'] ?? '');
+            $hash = api_password_hash($password);
+            api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
+            api_revoke_tokens($db, 'agency', $id);
+            $db->commit();
+            api_out(200, ['ok' => true, 'kind' => 'agency']);
         }
-        api_consume_token($db, 'agency', $id, 'activation', $body['token'] ?? '');
-        $hash = api_password_hash($password);
-        api_prepare($db, 'UPDATE agency_accounts SET password_hash=?,recovery_hash=NULL,recovery_salt=NULL WHERE agency_id=?')->execute([$hash, $id]);
-        api_revoke_tokens($db, 'agency', $id);
-        api_out(200, ['ok' => true, 'kind' => 'agency']);
+        $db->rollBack();
+        api_error(400, 'رابط التفعيل غير صالح.', 'invalid_token');
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Tariqi account activation failed: ' . $e->getMessage());
+        api_error(500, 'تعذر تفعيل الحساب. حاول مرة أخرى.');
     }
-    api_error(400, 'رابط التفعيل غير صالح.', 'invalid_token');
 }
 
 if ($action === 'login') {

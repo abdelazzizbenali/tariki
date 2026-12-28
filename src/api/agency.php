@@ -311,9 +311,9 @@ function agency_trip_owned(PDO $db, array $agency, array $block): bool
     $catalog = booking_builtin_catalog();
     $type = $matches[1];
     $operatorIndex = (int)$matches[4];
-    $operator = $catalog[$type]['operators'][$operatorIndex] ?? null;
-    $slots = $catalog[$type]['slots'];
-    $expectedDepart = $slots[$operatorIndex % count($slots)] ?? null;
+    $slot = booking_builtin_slot($catalog[$type], $operatorIndex);
+    $operator = $slot['operator'] ?? null;
+    $expectedDepart = $slot['depart'] ?? null;
     $railValid = $type !== 'train' || (in_array($matches[2], $catalog[$type]['rail'], true) && in_array($matches[3], $catalog[$type]['rail'], true));
     return $operator !== null && $expectedDepart !== null && (int)$matches[5] === $expectedDepart && $railValid &&
         $agency['name'] === $operator && $agency['transport_type'] === $type &&

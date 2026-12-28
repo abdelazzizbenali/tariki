@@ -197,10 +197,12 @@ const Data = (function () {
     const out = [];
     typesAvailable(fromId, toId).forEach(function (type) {
       const cfg = TYPES[type];
-      cfg.operators.forEach(function (operator, operatorIndex) {
-        const depart = cfg.slots[operatorIndex % cfg.slots.length];
+      // The numeric ID component is the slot index. Rotating operators across
+      // slots keeps existing IDs stable while covering the whole timetable.
+      cfg.slots.forEach(function (depart, slotIndex) {
+        const operator = cfg.operators[slotIndex % cfg.operators.length];
         if (isToday && depart <= nowMinutes + 20) return;
-        const id = 'builtin-' + type + '-' + fromId + '-' + toId + '-' + operatorIndex + '-' + depart;
+        const id = 'builtin-' + type + '-' + fromId + '-' + toId + '-' + slotIndex + '-' + depart;
         const duration = Math.max(30, Math.round(km / cfg.speed * 60 / 5) * 5);
         const arriveRaw = depart + duration;
         const price = Math.max(150, Math.round(km * cfg.rate * 0.92 / 10) * 10);
@@ -216,16 +218,27 @@ const Data = (function () {
     return out;
   }
 
+  // هل يطبق جدول الوكالة على هذا التاريخ؟ لا يكفي وجود جدول للوكالة وحدها:
+  // قد يكون مخصصاً لمسار أو يوم أو وقت آخر.
+  function ruleRunsOnDate(rule, date) {
+    if (!rule || !rule.active || !Array.isArray(rule.days)) return false;
+    const day = new Date(date + 'T12:00:00Z').getUTCDay();
+    if (rule.days.map(Number).indexOf(day) === -1) return false;
+    return !((rule.validFrom && date < rule.validFrom) || (rule.validUntil && date > rule.validUntil));
+  }
+
+  // مفتاح الرحلة يتضمن المسار والوسيلة ووقت الانطلاق، وليس اسم المشغّل فقط.
+  function ruleTripKey(trip) {
+    return [trip.operator, trip.type, trip.from, trip.to, Number(trip.depart)].join('|');
+  }
+
   // رحلات الجداول التي أنشأتها الوكالات لهذا المسار واليوم
   function ruleTrips(fromId, toId, date, km, isToday, nowMinutes) {
     const out = [];
-    const day = new Date(date + 'T12:00:00Z').getUTCDay();
     readList(LIVE.rules).forEach(function (rule) {
-      if (!rule || !rule.active || rule.from !== fromId || rule.to !== toId || !TYPES[rule.type]) return;
+      if (!rule || rule.from !== fromId || rule.to !== toId || !TYPES[rule.type] || !ruleRunsOnDate(rule, date)) return;
       const a=cityById(fromId),b=cityById(toId);
-      if((window.TransitNetwork.routes||[]).some(r=>r.from===a.name&&r.to===b.name&&!r.active))return;
-      if (!Array.isArray(rule.days) || rule.days.indexOf(day) === -1) return;
-      if ((rule.validFrom && date < rule.validFrom) || (rule.validUntil && date > rule.validUntil)) return;
+      if(((window.TransitNetwork && window.TransitNetwork.routes) || []).some(r=>r.from===a.name&&r.to===b.name&&!r.active))return;
       if (isToday && rule.depart <= nowMinutes + 20) return;
       const cfg = TYPES[rule.type];
       const duration = Math.max(30, Math.round(km / cfg.speed * 60 / 5) * 5);
@@ -250,12 +263,16 @@ const Data = (function () {
     const hidden = hiddenAgencies();
     const blocks = readList(LIVE.blocks);
     const occupancy = readList(LIVE.seatOccupancy);
-    // agency-created rules replace the corresponding built-in demo trip.
+    // Replace only the exact built-in departure superseded by an active
+    // agency rule for this route, date, transport type and departure time.
+    // A rule for another route or day must not hide these results.
     const ruled = {};
-    readList(LIVE.rules).forEach(function (r) { if (r && r.active) ruled[r.operator] = true; });
+    readList(LIVE.rules).forEach(function (r) {
+      if (r && r.from === fromId && r.to === toId && ruleRunsOnDate(r, date)) ruled[ruleTripKey(r)] = true;
+    });
     return trips.filter(function (t) {
       if (hidden.names[t.operator] || (t.agencyId && hidden.ids[t.agencyId])) return false;
-      if (t.builtin && ruled[t.operator]) return false;
+      if (t.builtin && ruled[ruleTripKey(t)]) return false;
       return !blocks.some(function (b) { return b && b.date === date && b.from === fromId && b.to === toId && b.id === t.id; });
     }).map(function (t) {
       const taken = {};

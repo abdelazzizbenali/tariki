@@ -355,16 +355,20 @@ function api_issue_token(PDO $db, string $accountType, string $accountId, string
     if (!in_array($accountType, ['customer', 'agency', 'staff'], true) || !in_array($purpose, ['activation', 'recovery'], true)) {
         throw new InvalidArgumentException('Invalid token type.');
     }
-    api_prepare($db,
-        'UPDATE account_activation_tokens SET used_at=NOW() ' .
-        'WHERE account_type=? AND account_id=? AND purpose=? AND used_at IS NULL'
-    )->execute([$accountType, $accountId, $purpose]);
     $raw = api_random_token($purpose === 'activation' ? 32 : 16);
-    $expires = date('Y-m-d H:i:s', time() + $ttlSeconds);
+    // TIMESTAMPTZ is stored in UTC. Do not write an Africa/Algiers wall-clock
+    // string without an offset, which would add an unintended hour to the TTL.
+    $expires = gmdate('Y-m-d H:i:s', time() + $ttlSeconds) . '+00';
+    // Revoke old tokens and insert the replacement in one atomic statement.
+    // This also avoids leaving a newly issued token behind after a failed write.
     $q = api_prepare($db,
-        'INSERT INTO account_activation_tokens(token_hash,account_type,account_id,purpose,expires_at) VALUES(?,?,?,?,?)'
+        'WITH revoked AS (' .
+        'UPDATE account_activation_tokens SET used_at=NOW() ' .
+        'WHERE account_type=? AND account_id=? AND purpose=? AND used_at IS NULL' .
+        ') INSERT INTO account_activation_tokens(token_hash,account_type,account_id,purpose,expires_at) ' .
+        'VALUES(?,?,?,?,?)'
     );
-    $q->execute([hash('sha256', $raw), $accountType, $accountId, $purpose, $expires]);
+    $q->execute([$accountType, $accountId, $purpose, hash('sha256', $raw), $accountType, $accountId, $purpose, $expires]);
     return ['token' => $raw, 'display' => api_display_token($raw), 'expiresAt' => $expires];
 }
 
@@ -381,43 +385,56 @@ function api_revoke_tokens(PDO $db, string $accountType, string $accountId, ?str
 
 function api_token_account(PDO $db, mixed $token, string $purpose): ?array
 {
+    // Let PostgreSQL compare TIMESTAMPTZ values in the database timezone.
+    // PHP strtotime() must not interpret a database timestamp in another zone.
     $q = api_prepare($db,
         'SELECT account_type,account_id,purpose,expires_at,used_at FROM account_activation_tokens ' .
-        'WHERE token_hash=? AND purpose=? LIMIT 1'
+        'WHERE token_hash=? AND purpose=? AND used_at IS NULL AND expires_at>NOW() LIMIT 1'
     );
     $q->execute([api_token_hash($token), $purpose]);
     $row = $q->fetch();
-    if (!$row || $row['used_at'] !== null || strtotime((string)$row['expires_at']) <= time()) {
-        return null;
-    }
-    return $row;
+    return $row ?: null;
 }
 
 function api_consume_token(PDO $db, string $accountType, string $accountId, string $purpose, mixed $token): void
 {
     $hash = api_token_hash($token);
-    $db->beginTransaction();
+    // Join an existing transaction when the caller is saving the account at the
+    // same time. Otherwise retain the standalone single-use behavior.
+    $ownsTransaction = !$db->inTransaction();
+    if ($ownsTransaction) {
+        $db->beginTransaction();
+    }
     try {
         $q = api_prepare($db,
             'SELECT * FROM account_activation_tokens ' .
-            'WHERE token_hash=? AND account_type=? AND account_id=? AND purpose=? FOR UPDATE'
+            'WHERE token_hash=? AND account_type=? AND account_id=? AND purpose=? ' .
+            'AND used_at IS NULL AND expires_at>NOW() FOR UPDATE'
         );
         $q->execute([$hash, $accountType, $accountId, $purpose]);
         $row = $q->fetch();
-        $valid = $row && $row['used_at'] === null && strtotime((string)$row['expires_at']) > time();
-        if (!$valid) {
-            $db->rollBack();
+        if (!$row) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
-        $update = api_prepare($db, 'UPDATE account_activation_tokens SET used_at=NOW() WHERE token_hash=? AND used_at IS NULL');
+        $update = api_prepare($db,
+            'UPDATE account_activation_tokens SET used_at=NOW() ' .
+            'WHERE token_hash=? AND used_at IS NULL AND expires_at>NOW()'
+        );
         $update->execute([$hash]);
         if ($update->rowCount() !== 1) {
-            $db->rollBack();
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
             api_error(400, 'الرابط أو الرمز غير صالح أو منتهي الصلاحية.', 'invalid_token');
         }
-        $db->commit();
+        if ($ownsTransaction) {
+            $db->commit();
+        }
     } catch (Throwable $e) {
-        if ($db->inTransaction()) {
+        if ($ownsTransaction && $db->inTransaction()) {
             $db->rollBack();
         }
         throw $e;
