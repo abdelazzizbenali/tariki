@@ -159,6 +159,7 @@
     return Boolean(data.ok);
   }
   async function staffAccount(input) { return request(Object.assign({ action: 'staff_account' }, input)); }
+  async function issueActivation(input) { return request(Object.assign({ action: 'issue_activation' }, input)); }
   async function confirmPayment(ref, reference) {
     const data = await request({ action: 'confirm_payment', ref, reference });
     const b = get('bookings').find(x => x.ref === ref);
@@ -171,6 +172,7 @@
     cancelBooking, setUserStatus, blockTrip, staffAccount, confirmPayment,
     sync: load, syncComplaints() { return load(); }, userBookings: id => get('bookings').filter(b => b.userId === String(id)),
     agencyAccount: (id, email) => request({ action: 'agency_account', id, email }),
-    removeAgencyAccount: id => request({ action: 'remove_agency_account', id })
+    removeAgencyAccount: id => request({ action: 'remove_agency_account', id }),
+    issueActivation
   };
 })();
