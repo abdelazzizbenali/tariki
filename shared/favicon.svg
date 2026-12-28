@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="tariki-icon-title">
+  <title id="tariki-icon-title">Tariki</title>
+  <defs>
+    <linearGradient id="tariki-background" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#123B5D"/>
+      <stop offset="1" stop-color="#20A4A8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#tariki-background)"/>
+  <rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#FFFFFF" stroke-opacity=".12" stroke-width="1.5"/>
+  <path d="M18 45C18 30 46 34 46 19" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="18" cy="45" r="5" fill="#F4A261" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="46" cy="19" r="5" fill="#FFFFFF"/>
+  <circle cx="46" cy="19" r="2" fill="#20A4A8"/>
+</svg>
