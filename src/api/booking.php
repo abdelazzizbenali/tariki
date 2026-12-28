@@ -243,34 +243,27 @@ function booking_occupied_seats(PDO $db, array $rule, string $date): array
 {
     $expectedTripId = str_starts_with((string)$rule['rule_id'], 'builtin-')
         ? (string)$rule['rule_id'] : 'rule-' . (string)$rule['rule_id'];
-    // Restrict the JSON rows in PostgreSQL instead of decoding every booking
-    // for the agency on every booking attempt.
+    // Restrict both the trip and the projected columns in PostgreSQL. Only seat
+    // arrays cross into PHP; passenger manifests are not needed for validation.
     $q = api_prepare($db,
-        "SELECT booking_json FROM agency_bookings " .
+        "SELECT booking_json->'seats' AS seats FROM agency_bookings " .
         "WHERE agency_id=? AND (booking_json->>'status' IS NULL OR booking_json->>'status'<>'cancelled') " .
-        "AND booking_json->'trip'->>'id'=? AND booking_json->'trip'->>'date'=?"
+        "AND booking_json->'trip'->>'id'=? AND booking_json->'trip'->>'date'=? " .
+        "AND booking_json->'trip'->>'from'=? AND booking_json->'trip'->>'to'=?"
     );
-    $q->execute([(string)$rule['agency_id'], $expectedTripId, $date]);
+    $q->execute([
+        (string)$rule['agency_id'], $expectedTripId, $date,
+        (string)$rule['from_city'], (string)$rule['to_city'],
+    ]);
     $occupied = [];
     foreach ($q->fetchAll() as $row) {
-        $booking = json_decode((string)$row['booking_json'], true);
-        if (!is_array($booking) || ($booking['status'] ?? '') === 'cancelled') {
+        $seats = json_decode((string)$row['seats'], true);
+        if (!is_array($seats)) {
             continue;
         }
-        $trip = $booking['trip'] ?? [];
-        if (!is_array($trip)) {
-            continue;
-        }
-        if (
-            (string)($trip['id'] ?? '') === $expectedTripId &&
-            (string)($trip['date'] ?? '') === $date &&
-            (string)($trip['from'] ?? '') === (string)$rule['from_city'] &&
-            (string)($trip['to'] ?? '') === (string)$rule['to_city']
-        ) {
-            foreach (($booking['seats'] ?? []) as $seat) {
-                if (is_int($seat) || (is_string($seat) && ctype_digit($seat))) {
-                    $occupied[(int)$seat] = true;
-                }
+        foreach ($seats as $seat) {
+            if (is_int($seat) || (is_string($seat) && ctype_digit($seat))) {
+                $occupied[(int)$seat] = true;
             }
         }
     }
