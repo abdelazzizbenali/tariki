@@ -15,6 +15,41 @@ function auth_customer_by_email(PDO $db, string $email): array|false
     return $q->fetch();
 }
 
+// Discover all roles in one round trip. The JSON payload keeps each role's
+// existing server-side fields intact without trusting browser-supplied data.
+function auth_accounts_by_email(PDO $db, string $email): array
+{
+    $q = api_prepare($db,
+        "SELECT 1 AS priority, 'customer' AS account_type, " .
+        "jsonb_build_object('customer_id',c.customer_id,'email',c.email,'password_hash',c.password_hash," .
+        "'first_name',c.first_name,'last_name',c.last_name,'phone',c.phone,'status',c.status," .
+        "'last_login_at',c.last_login_at,'wilaya',(SELECT city FROM customer_addresses " .
+        "WHERE customer_id=c.customer_id AND is_default=TRUE LIMIT 1)) AS account " .
+        "FROM customers c WHERE c.email=? " .
+        "UNION ALL SELECT 2, 'staff', jsonb_build_object(" .
+        "'staff_id',s.staff_id,'email',s.email,'password_hash',s.password_hash," .
+        "'name',s.name,'role',s.role,'city',s.city,'active',s.active) " .
+        "FROM staff_accounts s WHERE s.email=? AND s.active=TRUE " .
+        "UNION ALL SELECT 3, 'agency', jsonb_build_object(" .
+        "'agency_id',a.agency_id,'email',a.email,'password_hash',x.password_hash," .
+        "'name',a.name,'transport_type',a.transport_type,'status',a.status) " .
+        "FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? " .
+        "ORDER BY priority"
+    );
+    $q->execute([$email, $email, $email]);
+    $accounts = [];
+    foreach ($q->fetchAll() as $row) {
+        $raw = $row['account'];
+        $account = is_string($raw) ? json_decode($raw, true) : $raw;
+        if (!is_array($account)) {
+            continue;
+        }
+        $account['account_type'] = (string)$row['account_type'];
+        $accounts[] = $account;
+    }
+    return $accounts;
+}
+
 function auth_valid_phone(?string $phone): bool
 {
     if ($phone === null || $phone === '') {
@@ -135,39 +170,45 @@ if ($action === 'login') {
     $email = api_email($body['email'] ?? '');
     $password = (string)($body['password'] ?? '');
     api_rate_limit('login', $email . '|' . ($_SERVER['REMOTE_ADDR'] ?? ''), 10, 900);
-    $customer = auth_customer_by_email($db, $email);
-    if ($customer && !empty($customer['password_hash']) && password_verify($password, (string)$customer['password_hash'])) {
-        if (($customer['status'] ?? '') !== 'active') {
-            api_error(403, 'الحساب غير نشط. تواصل مع الدعم.', 'account_inactive');
-        }
-        api_set_customer_session($customer);
-        api_prepare($db, 'UPDATE customers SET last_login_at=NOW() WHERE customer_id=?')->execute([(int)$customer['customer_id']]);
-        api_out(200, ['ok' => true, 'kind' => 'user', 'user' => api_public_user($db, $customer)]);
-    }
 
     // One public login form can authenticate every role without exposing which
     // email addresses exist. Each role still gets its own server-side session.
-    $q = api_prepare($db, 'SELECT * FROM staff_accounts WHERE email=? AND active=TRUE LIMIT 1');
-    $q->execute([$email]);
-    $staff = $q->fetch();
-    if ($staff && !empty($staff['password_hash']) && password_verify($password, (string)$staff['password_hash'])) {
-        api_set_staff_session($staff);
-        api_out(200, [
-            'ok' => true,
-            'kind' => $staff['role'] === 'admin' ? 'admin' : 'station',
-            'staff' => api_public_staff($staff),
-        ]);
-    }
-
-    $q = api_prepare($db, 'SELECT a.*,x.password_hash FROM agencies a JOIN agency_accounts x ON x.agency_id=a.agency_id WHERE a.email=? LIMIT 1');
-    $q->execute([$email]);
-    $agency = $q->fetch();
-    if ($agency && !empty($agency['password_hash']) && password_verify($password, (string)$agency['password_hash'])) {
-        if (($agency['status'] ?? '') !== 'approved') {
-            api_error(403, 'حساب الوكالة غير معتمد أو موقوف.', 'agency_inactive');
+    foreach (auth_accounts_by_email($db, $email) as $account) {
+        $type = (string)($account['account_type'] ?? '');
+        $hash = (string)($account['password_hash'] ?? '');
+        if ($hash === '' || !password_verify($password, $hash)) {
+            continue;
         }
-        api_set_agency_session($agency);
-        api_out(200, ['ok' => true, 'kind' => 'agency', 'agency' => api_public_agency($agency)]);
+
+        if ($type === 'customer') {
+            if (($account['status'] ?? '') !== 'active') {
+                api_error(403, 'الحساب غير نشط. تواصل مع الدعم.', 'account_inactive');
+            }
+            api_set_customer_session($account);
+            // Keep the reporting timestamp useful without a write on every login.
+            $lastLogin = $account['last_login_at'] ?? null;
+            if (!$lastLogin || strtotime((string)$lastLogin) < time() - 86400) {
+                api_prepare($db, 'UPDATE customers SET last_login_at=NOW() WHERE customer_id=?')->execute([(int)$account['customer_id']]);
+            }
+            api_out(200, ['ok' => true, 'kind' => 'user', 'user' => api_public_user($db, $account)]);
+        }
+
+        if ($type === 'staff') {
+            api_set_staff_session($account);
+            api_out(200, [
+                'ok' => true,
+                'kind' => $account['role'] === 'admin' ? 'admin' : 'station',
+                'staff' => api_public_staff($account),
+            ]);
+        }
+
+        if ($type === 'agency') {
+            if (($account['status'] ?? '') !== 'approved') {
+                api_error(403, 'حساب الوكالة غير معتمد أو موقوف.', 'agency_inactive');
+            }
+            api_set_agency_session($account);
+            api_out(200, ['ok' => true, 'kind' => 'agency', 'agency' => api_public_agency($account)]);
+        }
     }
     api_error(401, 'البريد أو كلمة المرور غير صحيحة.', 'invalid_login');
 }

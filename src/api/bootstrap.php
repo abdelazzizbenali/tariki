@@ -146,10 +146,13 @@ function api_set_staff_session(array $staff): void
 
 function api_public_user(PDO $db, array $customer): array
 {
-    $wilaya = '';
-    $q = api_prepare($db, 'SELECT city FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
-    $q->execute([(int)$customer['customer_id']]);
-    $wilaya = (string)($q->fetchColumn() ?: '');
+    if (array_key_exists('wilaya', $customer)) {
+        $wilaya = (string)($customer['wilaya'] ?? '');
+    } else {
+        $q = api_prepare($db, 'SELECT city FROM customer_addresses WHERE customer_id=? AND is_default=TRUE LIMIT 1');
+        $q->execute([(int)$customer['customer_id']]);
+        $wilaya = (string)($q->fetchColumn() ?: '');
+    }
     return [
         'name' => trim((string)($customer['first_name'] ?? '') . ' ' . (string)($customer['last_name'] ?? '')),
         'email' => (string)$customer['email'],
@@ -184,7 +187,11 @@ function api_require_customer(PDO $db): array
     if (empty($_SESSION['customer_id'])) {
         api_error(401, 'سجّل الدخول أولاً.');
     }
-    $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? LIMIT 1');
+    $q = api_prepare($db,
+        'SELECT c.*, (SELECT city FROM customer_addresses ' .
+        'WHERE customer_id=c.customer_id AND is_default=TRUE LIMIT 1) AS wilaya ' .
+        'FROM customers c WHERE c.customer_id=? LIMIT 1'
+    );
     $q->execute([(int)$_SESSION['customer_id']]);
     $customer = $q->fetch();
     $fingerprint = $_SESSION['customer_password_fingerprint'] ?? '';
@@ -206,7 +213,11 @@ function api_optional_customer(PDO $db): ?array
     if (empty($_SESSION['customer_id'])) {
         return null;
     }
-    $q = api_prepare($db, 'SELECT * FROM customers WHERE customer_id=? LIMIT 1');
+    $q = api_prepare($db,
+        'SELECT c.*, (SELECT city FROM customer_addresses ' .
+        'WHERE customer_id=c.customer_id AND is_default=TRUE LIMIT 1) AS wilaya ' .
+        'FROM customers c WHERE c.customer_id=? LIMIT 1'
+    );
     $q->execute([(int)$_SESSION['customer_id']]);
     $customer = $q->fetch();
     $fingerprint = $_SESSION['customer_password_fingerprint'] ?? '';
@@ -437,30 +448,28 @@ function api_rate_limit(string $action, string $identity, int $maxAttempts = 5, 
 {
     // A small DB-backed bucket also works when the client removes its cookies.
     // The table is created by database/modular/04-security_migration.sql.
+    if ($maxAttempts < 1) {
+        api_error(429, 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.');
+    }
     try {
         $db = api_db();
         $bucket = hash('sha256', $action . '|' . api_email($identity));
-        $db->beginTransaction();
-        // Atomically insert or advance the bucket. The transaction is rolled
-        // back when the new count exceeds the limit, preserving the old limit.
+        // One atomic statement avoids a transaction round trip. The WHERE
+        // clause makes an over-limit attempt a no-op, so no rollback is needed.
         $q = api_prepare($db,
             "INSERT INTO api_rate_limits(bucket,attempts,window_start) VALUES(?,1,CURRENT_TIMESTAMP) " .
             "ON CONFLICT (bucket) DO UPDATE SET " .
             "attempts=CASE WHEN api_rate_limits.window_start<=CURRENT_TIMESTAMP-(CAST(? AS integer)*INTERVAL '1 second') THEN 1 ELSE api_rate_limits.attempts+1 END, " .
             "window_start=CASE WHEN api_rate_limits.window_start<=CURRENT_TIMESTAMP-(CAST(? AS integer)*INTERVAL '1 second') THEN CURRENT_TIMESTAMP ELSE api_rate_limits.window_start END " .
-            "RETURNING attempts,window_start"
+            "WHERE api_rate_limits.window_start<=CURRENT_TIMESTAMP-(CAST(? AS integer)*INTERVAL '1 second') " .
+            "OR api_rate_limits.attempts<? RETURNING attempts"
         );
-        $q->execute([$bucket, $windowSeconds, $windowSeconds]);
-        $row = $q->fetch();
-        if ((int)$row['attempts'] > $maxAttempts) {
-            $db->rollBack();
+        $q->execute([$bucket, $windowSeconds, $windowSeconds, $windowSeconds, $maxAttempts]);
+        $attempts = $q->fetchColumn();
+        if ($attempts === false || (int)$attempts > $maxAttempts) {
             api_error(429, 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.');
         }
-        $db->commit();
     } catch (PDOException $e) {
-        if ($db->inTransaction()) {
-            $db->rollBack();
-        }
         // Keep login available during a migration; the security migration adds
         // the table and enables the bucket on a normal installation.
         error_log('Tariqi rate-limit unavailable: ' . $e->getMessage());
