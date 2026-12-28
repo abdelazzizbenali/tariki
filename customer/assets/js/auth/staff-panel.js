@@ -92,3 +92,6 @@ const StaffPanel = (function () {
   }
   return { open: open, finish: finish };
 })();
+
+// Also expose the panel as a window property for older cached login scripts.
+window.StaffPanel = StaffPanel;
