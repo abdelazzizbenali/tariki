@@ -189,10 +189,16 @@ const App = (function () {
       contact: booking.contact, payment: booking.payment
     };
     const r=await fetch(url('api/auth.php'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'add_booking',booking:payload})});
-    const d=await r.json();if(!r.ok || d.ok === false)throw new Error(d.message||'تعذر حفظ الحجز.');
+    const d=await r.json();
+    if(!r.ok || d.ok === false){
+      const error=new Error(d.message||'تعذر حفظ الحجز.');
+      error.status=r.status;
+      error.code=d.code||'booking_error';
+      throw error;
+    }
+    // The POST response is authoritative. Avoid another full network GET before
+    // navigation; confirmation.html will load the saved booking from the server.
     saveBookings([d.booking,...getBookings().filter(function (b) { return b.ref !== d.booking.ref; })]);
-    try { await refreshNetwork(); } catch (e) { console.error('Booking saved, but network refresh failed', e); }
-    if (!getBooking(d.booking.ref)) saveBookings([d.booking, ...getBookings()]);
     return d.booking;
   }
   async function updateBooking(ref, changes) {

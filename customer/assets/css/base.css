@@ -1,5 +1,14 @@
 /* التنسيق الأساسي المشترك بين كل الواجهات: الألوان والوضع الداكن، الأزرار، البطاقات، النماذج، رأس الموقع وتذييله، النوافذ والتنبيهات، التذكرة */
 
+/* Self-hosted Arabic/Latin subset: no third-party font request blocks rendering. */
+@font-face {
+  font-family: "Cairo";
+  src: url("/shared/fonts/cairo-arabic.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
+
 /* ===== المتغيرات: ألوان الهوية (الوضع الفاتح) ===== */
 :root {
   --navy: #123B5D;
@@ -27,7 +36,7 @@
   --shadow: 0 12px 32px rgba(18, 59, 93, 0.12);
   --radius: 14px;
   --header-h: 68px;
-  --font: "Cairo", "Tajawal", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  --font: "Cairo", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
 /* ===== ألوان الوضع الداكن ===== */

@@ -383,6 +383,9 @@ if ($action === 'reset_password') {
 
 if ($action === 'add_booking') {
     $customer = api_require_customer($db);
+    // The booking transaction does not write session data; do not hold the
+    // session file lock while waiting for the agency's booking row lock.
+    api_release_session_lock();
     $bookingInput = $body['booking'] ?? [];
     if (!is_array($bookingInput)) {
         api_error(422, 'بيانات الحجز غير صالحة.', 'invalid_booking');
