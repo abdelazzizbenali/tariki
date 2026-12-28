@@ -61,6 +61,25 @@ function booking_rule_id(array $trip): string
     return $id;
 }
 
+function booking_rule_runs_on_date(array $rule, array $details, string $date): bool
+{
+    $days = json_decode((string)($rule['days_json'] ?? '[]'), true);
+    if (!is_array($days)) {
+        return false;
+    }
+    $travelDate = DateTimeImmutable::createFromFormat(
+        '!Y-m-d',
+        $date,
+        new DateTimeZone('Africa/Algiers')
+    );
+    if (!$travelDate || !in_array((int)$travelDate->format('w'), array_map('intval', $days), true)) {
+        return false;
+    }
+    $validFrom = (string)($details['validFrom'] ?? '');
+    $validUntil = (string)($details['validUntil'] ?? '');
+    return ($validFrom === '' || $date >= $validFrom) && ($validUntil === '' || $date <= $validUntil);
+}
+
 function booking_builtin_catalog(): array
 {
     return [
@@ -80,6 +99,17 @@ function booking_builtin_catalog(): array
     ];
 }
 
+function booking_builtin_slot(array $config, int $slotIndex): ?array
+{
+    if ($slotIndex < 0 || $slotIndex >= count($config['slots']) || $config['operators'] === []) {
+        return null;
+    }
+    return [
+        'operator' => $config['operators'][$slotIndex % count($config['operators'])],
+        'depart' => $config['slots'][$slotIndex],
+    ];
+}
+
 function booking_builtin_rule(PDO $db, array $trip, string $id): array
 {
     if (!preg_match('/^builtin-(train|bus|taxi)-([a-z]+)-([a-z]+)-(\d+)-(\d+)$/', $id, $matches)) {
@@ -93,17 +123,17 @@ function booking_builtin_rule(PDO $db, array $trip, string $id): array
     $catalog = booking_builtin_catalog();
     $config = $catalog[$type];
     $cities = booking_cities();
-    if (!isset($cities[$from], $cities[$to]) || $from === $to || !isset($config['operators'][$operatorIndex])) {
+    $slot = booking_builtin_slot($config, $operatorIndex);
+    if (!isset($cities[$from], $cities[$to]) || $from === $to || $slot === null) {
         booking_fail(422, 'رحلة العرض غير صالحة.', 'invalid_trip');
     }
     if ($type === 'train' && (!in_array($from, $config['rail'], true) || !in_array($to, $config['rail'], true))) {
         booking_fail(422, 'القطار غير متاح بين هاتين المدينتين.', 'invalid_trip');
     }
-    $expectedDepart = $config['slots'][$operatorIndex % count($config['slots'])];
-    if ($depart !== $expectedDepart) {
+    if ($depart !== $slot['depart']) {
         booking_fail(422, 'وقت رحلة العرض غير صالح.', 'invalid_trip');
     }
-    $operator = $config['operators'][$operatorIndex];
+    $operator = $slot['operator'];
     foreach (['from' => $from, 'to' => $to, 'type' => $type, 'depart' => $depart, 'operator' => $operator] as $field => $expected) {
         if (array_key_exists($field, $trip) && (string)$trip[$field] !== (string)$expected) {
             booking_fail(422, 'بيانات رحلة العرض لا تطابق الجدول الثابت.', 'invalid_trip');
@@ -130,11 +160,23 @@ function booking_builtin_rule(PDO $db, array $trip, string $id): array
     if (!$agency) {
         booking_fail(404, 'مشغّل الرحلة غير متاح.', 'trip_unavailable');
     }
-    // The live UI hides built-in trips as soon as this operator publishes a rule.
-    $q = api_prepare($db, 'SELECT rule_id FROM agency_trip_rules WHERE agency_id=? AND active=TRUE LIMIT 1');
-    $q->execute([(string)$agency['agency_id']]);
-    if ($q->fetchColumn()) {
-        booking_fail(409, 'تم استبدال رحلة العرض بجدول الوكالة.', 'trip_unavailable');
+    // Match the exact route, transport type and departure time. An unrelated
+    // agency rule must not make every built-in trip for this operator invalid.
+    $q = api_prepare($db,
+        'SELECT r.details_json,r.days_json FROM agency_trip_rules r ' .
+        'JOIN agencies a ON a.agency_id=r.agency_id ' .
+        'WHERE r.agency_id=? AND r.active=TRUE AND r.from_city=? AND r.to_city=? ' .
+        'AND r.departure_min=? AND a.transport_type=?'
+    );
+    $q->execute([(string)$agency['agency_id'], $from, $to, $depart, $type]);
+    foreach ($q->fetchAll() as $rule) {
+        $details = json_decode((string)$rule['details_json'], true);
+        if (!is_array($details)) {
+            $details = [];
+        }
+        if (booking_rule_runs_on_date($rule, $details, $date)) {
+            booking_fail(409, 'تم استبدال رحلة العرض بجدول الوكالة.', 'trip_unavailable');
+        }
     }
     $block = api_prepare($db,
         'SELECT block_id FROM agency_trip_blocks WHERE agency_id=? AND trip_date=? AND from_city=? AND to_city=? AND trip_key=? LIMIT 1'
