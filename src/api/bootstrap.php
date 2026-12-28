@@ -432,26 +432,20 @@ function api_rate_limit(string $action, string $identity, int $maxAttempts = 5, 
         $db = api_db();
         $bucket = hash('sha256', $action . '|' . api_email($identity));
         $db->beginTransaction();
-        $q = api_prepare($db, 'SELECT attempts,window_start FROM api_rate_limits WHERE bucket=? FOR UPDATE');
-        $q->execute([$bucket]);
+        // Atomically insert or advance the bucket. The transaction is rolled
+        // back when the new count exceeds the limit, preserving the old limit.
+        $q = api_prepare($db,
+            "INSERT INTO api_rate_limits(bucket,attempts,window_start) VALUES(?,1,CURRENT_TIMESTAMP) " .
+            "ON CONFLICT (bucket) DO UPDATE SET " .
+            "attempts=CASE WHEN api_rate_limits.window_start<=CURRENT_TIMESTAMP-(CAST(? AS integer)*INTERVAL '1 second') THEN 1 ELSE api_rate_limits.attempts+1 END, " .
+            "window_start=CASE WHEN api_rate_limits.window_start<=CURRENT_TIMESTAMP-(CAST(? AS integer)*INTERVAL '1 second') THEN CURRENT_TIMESTAMP ELSE api_rate_limits.window_start END " .
+            "RETURNING attempts,window_start"
+        );
+        $q->execute([$bucket, $windowSeconds, $windowSeconds]);
         $row = $q->fetch();
-        $now = time();
-        if (!$row) {
-            $insert = api_prepare($db, 'INSERT INTO api_rate_limits(bucket,attempts,window_start) VALUES(?,1,?)');
-            $insert->execute([$bucket, date('Y-m-d H:i:s', $now)]);
-        } else {
-            $started = strtotime((string)$row['window_start']);
-            if ($started === false || $now - $started >= $windowSeconds) {
-                $update = api_prepare($db, 'UPDATE api_rate_limits SET attempts=1,window_start=? WHERE bucket=?');
-                $update->execute([date('Y-m-d H:i:s', $now), $bucket]);
-            } else {
-                if ((int)$row['attempts'] >= $maxAttempts) {
-                    $db->rollBack();
-                    api_error(429, 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.');
-                }
-                $update = api_prepare($db, 'UPDATE api_rate_limits SET attempts=attempts+1 WHERE bucket=?');
-                $update->execute([$bucket]);
-            }
+        if ((int)$row['attempts'] > $maxAttempts) {
+            $db->rollBack();
+            api_error(429, 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.');
         }
         $db->commit();
     } catch (PDOException $e) {

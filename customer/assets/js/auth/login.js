@@ -98,7 +98,7 @@ function openAccountLink() {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get('mode'), email = (params.get('email') || '').trim();
   const token = params.get('token') || '', type = params.get('type') || '';
-  if (!['activate', 'reset'].includes(mode) || !email || !token || !window.StaffPanel) return;
+  if (!['activate', 'reset'].includes(mode) || !email || !token || typeof StaffPanel === 'undefined') return;
   StaffPanel.open(mode, email, { token: token, type: type });
 }
 
