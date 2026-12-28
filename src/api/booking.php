@@ -241,11 +241,17 @@ function booking_rule(PDO $db, array $trip): array
 
 function booking_occupied_seats(PDO $db, array $rule, string $date): array
 {
-    $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE agency_id=?');
-    $q->execute([(string)$rule['agency_id']]);
-    $occupied = [];
     $expectedTripId = str_starts_with((string)$rule['rule_id'], 'builtin-')
         ? (string)$rule['rule_id'] : 'rule-' . (string)$rule['rule_id'];
+    // Restrict the JSON rows in PostgreSQL instead of decoding every booking
+    // for the agency on every booking attempt.
+    $q = api_prepare($db,
+        "SELECT booking_json FROM agency_bookings " .
+        "WHERE agency_id=? AND (booking_json->>'status' IS NULL OR booking_json->>'status'<>'cancelled') " .
+        "AND booking_json->'trip'->>'id'=? AND booking_json->'trip'->>'date'=?"
+    );
+    $q->execute([(string)$rule['agency_id'], $expectedTripId, $date]);
+    $occupied = [];
     foreach ($q->fetchAll() as $row) {
         $booking = json_decode((string)$row['booking_json'], true);
         if (!is_array($booking) || ($booking['status'] ?? '') === 'cancelled') {
