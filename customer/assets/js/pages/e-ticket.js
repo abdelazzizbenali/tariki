@@ -65,6 +65,11 @@ document.addEventListener('DOMContentLoaded', async function () {
     : state === 'past'
       ? 'انتهت صلاحية هذه التذكرة عند انطلاق الرحلة.'
       : 'أبرز رمز QR أو رقم الحجز قبل انطلاق الرحلة، وأحضر وثيقة هوية تطابق اسم الراكب.';
+  const paymentInstruction = booking.payment === 'cash'
+    ? 'استلم مبلغ ' + App.price(booking.total) + ' عند المحطة قبل تأكيد الصعود.'
+    : booking.paymentStatus === 'paid'
+      ? 'تم تسجيل الدفع ومرجع العملية في حسابك.'
+      : 'أتمم الدفع من صفحة التأكيد بإدخال رقم البطاقة.';
 
   content.innerHTML =
     '<div class="page-head"><h1>التذكرة الإلكترونية</h1><p>جميع تفاصيل رحلتك وحجوزك في صفحة واحدة خاصة بحسابك.</p></div>' +
@@ -78,7 +83,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       '<ol class="e-ticket-use">' +
         '<li><strong>قبل الصعود:</strong> اعرض رمز QR أو رقم الحجز لموظف المحطة.</li>' +
         '<li><strong>الهوية:</strong> أحضر وثيقة هوية تطابق اسم الراكب.</li>' +
-        '<li><strong>الدفع:</strong> ' + App.esc(booking.payment === 'cash' ? 'استلم مبلغ ' + App.price(booking.total) + ' عند المحطة قبل تأكيد الصعود.' : 'تحقق من حالة الدفع؛ الدفع الإلكتروني يحتاج تأكيد المنصة.') + '</li>' +
+        '<li><strong>الدفع:</strong> ' + App.esc(paymentInstruction) + '</li>' +
         '<li><strong>الصلاحية:</strong> ' + App.esc(usage) + '</li>' +
       '</ol>' +
     '</section>' +
