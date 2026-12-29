@@ -455,6 +455,10 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 .ticket__online { color: var(--link); font-size: 0.78rem; text-decoration: underline; }
 
+.ticket__online.btn { color: var(--on-primary); font-size: 0.82rem; text-decoration: none; }
+
+.ticket__actions { display: flex; justify-content: center; margin-top: 14px; }
+
 .pseudo-code { width: 120px; height: 120px; padding: 8px; border-radius: 12px; background: var(--surface); color: var(--text); }
 
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
@@ -587,10 +591,24 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 /* ===== الطباعة: عرض التذكرة فقط ===== */
 @media print {
   .site-header, .site-footer, .stepper, .toast-box,
-  .actions-row, button, [data-close], .modal-overlay, .payment-panel,
-  .ticket__online, .no-print { display: none !important; }
+  .actions-row, .modal__head, .modal__actions, button, [data-close],
+  .payment-panel, .ticket__online, .ticket__actions, .no-print { display: none !important; }
 
-  body { background: #fff; }
+  /* Keep a ticket modal printable, but never print the page behind it. */
+  .modal-overlay:not(.modal-overlay--ticket) { display: none !important; }
+  body.ticket-modal-open > :not(.modal-overlay--ticket) { display: none !important; }
+  .modal-overlay--ticket {
+    position: static !important; inset: auto !important; display: block !important;
+    padding: 0 !important; background: #fff !important;
+  }
+  .modal-overlay--ticket .modal {
+    max-width: none !important; max-height: none !important; border: 0 !important;
+    border-radius: 0 !important; box-shadow: none !important; overflow: visible !important;
+  }
+  .modal-overlay--ticket .modal__body { padding: 0 !important; overflow: visible !important; }
+
+  .ticket { box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; overflow: visible !important; }
 }
 
 /* احترام تفضيل تقليل الحركة */

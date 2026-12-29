@@ -70,12 +70,11 @@ document.addEventListener('DOMContentLoaded', async function () {
     : booking.paymentStatus === 'paid'
       ? 'تم تسجيل الدفع ومرجع العملية في حسابك.'
       : 'أتمم الدفع من صفحة التأكيد بإدخال رقم البطاقة.';
-
   content.innerHTML =
     '<div class="page-head"><h1>التذكرة الإلكترونية</h1><p>جميع تفاصيل رحلتك وحجوزك في صفحة واحدة خاصة بحسابك.</p></div>' +
     '<div class="notice e-ticket-notice">' + App.icon('shield', 18) +
       '<span>هذه الصفحة تتطلب تسجيل دخول صاحب الحساب، ويتحقق الخادم من ملكية الحجز قبل إظهار بياناته.</span></div>' +
-    App.ticketHtml(booking) +
+    App.ticketHtml(booking, { showOpen: false, showPayment: true }) +
     '<section class="card card--pad e-ticket-details" aria-labelledby="ticketDetailsTitle">' +
       '<h2 id="ticketDetailsTitle">تفاصيل التذكرة وطريقة استخدامها</h2>' +
       '<dl class="e-ticket-grid">' + details.map(function (row) { return detail(row[0], row[1]); }).join('') + '</dl>' +
