@@ -435,6 +435,20 @@ if ($action === 'reset_password') {
     }
 }
 
+if ($action === 'pay_booking') {
+    $customer = api_require_customer($db);
+    api_release_session_lock();
+    try {
+        $booking = booking_pay($db, $customer, $body);
+        api_out(200, ['ok' => true, 'booking' => $booking]);
+    } catch (BookingException $e) {
+        api_error($e->status, $e->getMessage(), $e->errorCode);
+    } catch (Throwable $e) {
+        error_log('Tariqi customer payment failed: ' . $e->getMessage());
+        api_error(500, 'تعذر حفظ الدفع. حاول مرة أخرى.');
+    }
+}
+
 if ($action === 'add_booking') {
     $customer = api_require_customer($db);
     // The booking transaction does not write session data; do not hold the

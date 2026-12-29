@@ -1,6 +1,6 @@
 // ===== سكربت صفحة بيانات الركاب وتأكيد الحجز =====
 
-// رسوم الخدمة لكل تذكرة (قيمة تجريبية)
+// رسوم الخدمة الافتراضية لكل تذكرة
 const SERVICE_FEE = 50;
 
 // إعدادات لوحة المدير (إن وُجدت): نسبة رسوم الخدمة ووسائل الدفع المفعّلة
@@ -10,8 +10,8 @@ function adminSettings() {
 }
 const PAY_METHODS = {
   cash: { label: 'الدفع عند المحطة', note: 'تدفع نقداً في المحطة قبل الانطلاق بساعتين على الأقل، وإلا قد يُلغى الحجز.' },
-  cib: { label: 'بطاقة CIB', note: 'دفع إلكتروني تجريبي، يتطلب تأكيد الاستلام من الإدارة.' },
-  edahabia: { label: 'البطاقة الذهبية', note: 'دفع إلكتروني تجريبي، يتطلب تأكيد الاستلام من الإدارة.' }
+  cib: { label: 'بطاقة CIB', note: 'أدخل رقم البطاقة في صفحة التأكيد لإتمام الدفع.' },
+  edahabia: { label: 'البطاقة الذهبية', note: 'أدخل رقم البطاقة في صفحة التأكيد لإتمام الدفع.' }
 };
 function enabledMethods() {
   const s = adminSettings(), flags = (s && s.payments) || { cash: true, cib: true, edahabia: true };
@@ -88,10 +88,10 @@ function render(draft) {
                 '<span><strong>' + PAY_METHODS[k].label + '</strong><small>' + PAY_METHODS[k].note + '</small></span></label>';
             }).join('') +
           '</div>' +
-          '<div id="cardBox" class="notice" style="margin-top:14px" hidden>' + App.icon('info', 18) +
-            '<span>الدفع الإلكتروني تجريبي: يبقى الحجز غير مؤكد الدفع حتى يتحقق المدير من مرجع العملية. لا تُدخل أي بيانات بطاقة في هذه الصفحة.</span></div>' +
+          '<div id="cardBox" class="notice payment-next" style="margin-top:14px" hidden>' + App.icon('wallet', 18) +
+            '<span>اخترت الدفع بالبطاقة. بعد حفظ الحجز ستظهر حقول إدخال رقم البطاقة في صفحة التأكيد.</span></div>' +
           '<div class="notice" style="margin-top:16px">' + App.icon('info', 18) +
-            '<span>نسخة تجريبية: لا يوجد بوابة دفع فعلية ولا تُؤخذ أموال. الدفع النقدي يُستلم في المحطة، والإلكتروني يُؤكَّد من الإدارة.</span></div>' +
+            '<span>يمكنك الدفع عند المحطة أو إتمام الدفع الإلكتروني من صفحة التأكيد.</span></div>' +
         '</section>' +
 
         '<label class="check"><input type="checkbox" id="agree"><span>أوافق على <a href="' + App.url('customer/terms.html') + '" target="_blank" rel="noopener">شروط الحجز وسياسة الإلغاء</a>.</span></label>' +
@@ -117,7 +117,7 @@ function render(draft) {
 
   document.getElementById('confirmBtn').addEventListener('click', function () { confirmBooking(draft, fee, total); });
 
-  // إظهار حقول البطاقة عند اختيار CIB أو الذهبية، وتنسيق الإدخال
+  // إظهار تعليمات البطاقة عند اختيار CIB أو الذهبية
   const cardBox = document.getElementById('cardBox');
   const syncCard = function () { cardBox.hidden = document.querySelector('input[name=pay]:checked').value === 'cash'; };
   document.querySelectorAll('input[name=pay]').forEach(function (r) { r.addEventListener('change', syncCard); });
@@ -150,7 +150,7 @@ async function confirmBooking(draft, fee, total) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { fieldError('cEmail', 'cEmailError', 'صيغة البريد الإلكتروني غير صحيحة.'); valid = false; }
   else fieldError('cEmail', 'cEmailError', '');
 
-  // لا تُجمع بيانات البطاقة؛ الدفع الإلكتروني يتطلب تأكيداً إدارياً لاحقاً.
+  // يحفظ الحجز طريقة الدفع أولًا؛ ثم تطلب صفحة التأكيد رقم البطاقة.
   const method = document.querySelector('input[name=pay]:checked').value;
 
   const agree = document.getElementById('agree');
