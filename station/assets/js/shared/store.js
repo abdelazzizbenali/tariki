@@ -58,7 +58,19 @@ const Store = (function () {
     } catch (e) { return new Date().toISOString().slice(0, 10); }
   }
   const allBookings = () => bookings;
-  const parseRef = text => String(text || '').trim().replace(/^TARIQI:/i, '').toUpperCase();
+  const parseRef = text => {
+    let value = String(text || '').trim().replace(/^TARIQI:/i, '');
+    // New ticket QRs contain an absolute owner-only e-ticket URL. The station
+    // still authorizes the extracted reference through management.php.
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        const parsed = new URL(value);
+        const ref = parsed.searchParams.get('ref');
+        if (ref) value = ref;
+      } catch (e) { /* leave the original value for the normal not-found path */ }
+    }
+    return value.trim().toUpperCase();
+  };
   const find = ref => allBookings().find(b => b && String(b.ref).toUpperCase() === ref) || null;
   async function update(ref, patch) {
     const data = await api({ action: 'update_booking', ref: ref, patch: patch });
