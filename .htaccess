@@ -9,13 +9,13 @@ ErrorDocument 404 /404.html
     RewriteEngine On
 
     # Keep server implementation, data, CLI scripts, and documentation private.
-    RewriteRule ^(?:src|database|scripts|docs|config|vendor|docker|node_modules)(?:/|$) - [F,L]
+    RewriteRule ^(?:src|database|scripts|config|vendor|docker|node_modules)(?:/|$) - [F,L]
 
     # Block Git metadata, environment files, and Apache configuration files.
     RewriteRule (^|/)\.(?:git|github|gitignore|htaccess|env)(?:/|$) - [F,L]
 
     # Repository and deployment metadata is not public site content.
-    RewriteRule ^(?:README\.md|composer\.json|composer\.lock|render\.yaml|Dockerfile|\.dockerignore)$ - [F,L]
+    RewriteRule ^(?:README\.md|composer\.json|composer\.lock|Dockerfile|\.dockerignore)$ - [F,L]
 
     # Block database dumps, logs, backups, and local configuration files.
     RewriteRule \.(?:sql|log|bak|old|tmp|ini|env)$ - [F,L]

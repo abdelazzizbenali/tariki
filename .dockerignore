@@ -1,7 +1,6 @@
 .git
 .gitignore
 README.md
-docs
 database
 scripts
 vendor
