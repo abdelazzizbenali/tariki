@@ -8,8 +8,8 @@
 
   root.innerHTML =
     '<div class="page-head"><h1>التحقق من التذكرة</h1></div>' +
-    '<p class="muted">محطة ' + UI.esc(Store.cityName(me.city)) + ' · اقرأ رمز QR بالكاميرا أو اكتب المرجع (ماسحات الباركود تكتب المرجع تلقائياً).</p>' +
-    '<form class="scan-box" id="scanForm"><input type="text" id="ref" placeholder="مثال: TR-ABC123" autocomplete="off" autofocus aria-label="مرجع الحجز">' +
+    '<p class="muted">محطة ' + UI.esc(Store.cityName(me.city)) + ' · امسح رمز QR أو الصق رابط التذكرة أو اكتب المرجع.</p>' +
+    '<form class="scan-box" id="scanForm"><input type="text" id="ref" placeholder="رابط التذكرة أو TR-ABC123" autocomplete="off" autofocus aria-label="رابط التذكرة أو مرجع الحجز">' +
     '<button type="submit" class="btn">تحقق</button><button type="button" class="btn btn-outline" id="camBtn">مسح بالكاميرا</button></form>' +
     '<div class="cam-box" id="camBox"></div><div id="result"></div>';
 

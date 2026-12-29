@@ -26,7 +26,7 @@ Requests use JSON and `credentials: 'same-origin'`. An invalid or suspended sess
 
 Payment fields include `payment` (`cash`, `cib`, or `edahabia`), `paymentStatus` (`paid` or `unpaid`), `paidAt`, `boardedAt`, and `paymentReference` after electronic payment confirmation. The server creates the reference, price, and trusted payment state.
 
-The illustrated ticket code is not necessarily a scannable QR code. Station lookup also accepts the written reference with the `TARIQI:` prefix or without it. A production scanner needs a real QR library and camera integration.
+Customer ticket cards encode an absolute `customer/e-ticket.html?ref=...` URL in their QR code and also provide a visible fallback link. The online page requires the customer PHP session; `api/network.php` still restricts the ticket query by both `booking_ref` and `customer_id`, so a reference alone does not authorize disclosure. The displayed end of usability is the trip departure time, matching the existing upcoming/past booking state; there is no separate public expiry token or anonymous expiry policy. Station lookup accepts the URL's `ref` parameter, the legacy `TARIQI:` prefix, or the bare reference. If the QR library is unavailable, the interface falls back to an illustrative code and the visible link; camera scanning still requires browser support.
 
 City identifiers such as `alger` and `oran` are shared by the interfaces. Administration pages load `shared/js/data.js` instead of copying the city/operator definitions.
 
