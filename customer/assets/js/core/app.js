@@ -494,11 +494,18 @@ const App = (function () {
 
   // ----- التذكرة -----
 
-  // رمز توضيحي (ليس رمز QR حقيقياً) يُولَّد من الرقم المرجعي
-  // رمز QR حقيقي يحمل مرجع الحجز (يقرؤه موظف المحطة)؛ إن لم يُحمَّل qr.js نعرض الرمز التوضيحي
+  // رابط التذكرة الإلكترونية الخاص بصاحب الحساب. لا يحتوي الرابط على token عام:
+  // الخادم يتحقق من جلسة Customer ويطابق booking_ref مع customer_id قبل العرض.
+  function ticketUrl(ref) {
+    return url('customer/e-ticket.html?ref=' + encodeURIComponent(String(ref || '')));
+  }
+
+  // QR يحمل الرابط الكامل، مع دعم المرجع القديم عند ماسح المحطة.
+  // إذا تعذر تحميل qr.js نعرض الرمز التوضيحي ورابطاً نصياً واضحاً.
   function qrCode(ref) {
-    try { if (window.QR) return QR.svg('TARIQI:' + ref, { size: 110 }); } catch (e) {}
-    return pseudoCode(ref);
+    const link = ticketUrl(ref);
+    try { if (window.QR) return QR.svg(link, { size: 110, label: 'رمز QR للتذكرة الإلكترونية' }); } catch (e) {}
+    return pseudoCode(link);
   }
 
   // نص حالة الدفع في التذكرة
@@ -572,7 +579,8 @@ const App = (function () {
       '<div class="ticket__side">' +
         qrCode(b.ref) +
         '<span class="ticket__ref">' + esc(b.ref) + '</span>' +
-        '<small>اعرض الرمز عند الصعود</small>' +
+        '<a class="ticket__online" href="' + esc(ticketUrl(b.ref)) + '">فتح التذكرة الإلكترونية</a>' +
+        '<small>اعرض الرمز أو المرجع عند الصعود</small>' +
       '</div>' +
     '</article>';
   }
@@ -586,8 +594,9 @@ const App = (function () {
       'bookings.html': 'bookings', 'help.html': 'help'
     };
     if (scopes[page]) endpoint.searchParams.set('scope', scopes[page]);
-    // Confirmation only needs the requested ticket and the current session.
-    if (page === 'confirmation.html') endpoint.searchParams.set('ref', params().get('ref') || '');
+    // Confirmation and the online e-ticket only need the requested ticket and
+    // the current session. The API still enforces booking ownership server-side.
+    if (page === 'confirmation.html' || page === 'e-ticket.html') endpoint.searchParams.set('ref', params().get('ref') || '');
     return endpoint.href;
   }
   async function refreshNetwork() {
@@ -619,7 +628,7 @@ const App = (function () {
 
   return {
     esc: esc, price: price, time: time, dateTime: dateTime, duration: duration, formatDate: formatDate,
-    params: params, cityName: cityName, todayStr: todayStr, url: url,
+    params: params, cityName: cityName, todayStr: todayStr, url: url, ticketUrl: ticketUrl,
     icon: icon, hydrateIcons: hydrateIcons,
     ready, refreshNetwork, getUser: getUser, setUser: setUser, logout: logout, requireAuth: requireAuth,
     getBookings: getBookings, getBooking: getBooking, addBooking: addBooking, updateBooking: updateBooking,

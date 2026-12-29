@@ -30,6 +30,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       'الحجز محفوظ على الخادم، ولا تُرسل بيانات البطاقة إلى أي ناقل.</span></div>' +
     '<div class="actions-row">' +
       '<button type="button" class="btn btn--outline" id="printBtn">' + App.icon('print', 18) + ' طباعة التذكرة</button>' +
+      '<a class="btn btn--outline" href="' + App.esc(App.ticketUrl(booking.ref)) + '">' + App.icon('ticket', 18) + ' التذكرة الإلكترونية</a>' +
       '<a class="btn btn--primary" href="' + App.url('customer/bookings.html') + '">' + App.icon('ticket', 18) + ' عرض حجوزاتي</a>' +
       '<a class="btn btn--outline" href="' + App.url('customer/home.html') + '">حجز رحلة أخرى</a>' +
     '</div>';
