@@ -201,6 +201,24 @@ const App = (function () {
     saveBookings([d.booking,...getBookings().filter(function (b) { return b.ref !== d.booking.ref; })]);
     return d.booking;
   }
+  async function payBooking(ref, cardNumber) {
+    // Card details stay in this request only. The server returns the authoritative
+    // booking and stores no full card number or security code in browser storage.
+    const r = await fetch(url('api/auth.php'), {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'pay_booking', ref: ref, cardNumber: cardNumber })
+    });
+    const d = await r.json();
+    if (!r.ok || d.ok === false || !d.booking) {
+      const error = new Error(d.message || 'تعذر إتمام الدفع.');
+      error.status = r.status;
+      error.code = d.code || 'payment_error';
+      throw error;
+    }
+    saveBookings([d.booking, ...getBookings().filter(function (b) { return b.ref !== d.booking.ref; })]);
+    return d.booking;
+  }
   async function updateBooking(ref, changes) {
     if (!changes || changes.status !== 'cancelled') throw new Error('تعديل الحجز غير مدعوم.');
     const r=await fetch(url('api/network.php'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'cancel',ref})});
@@ -395,7 +413,7 @@ const App = (function () {
         '<div class="footer__col"><h3>حسابي</h3>' +
           '<a href="' + url('customer/profile.html') + '">الملف الشخصي</a><a href="' + url('customer/login.html') + '">تسجيل الدخول</a><a href="' + url('customer/register.html') + '">إنشاء حساب</a></div>' +
       '</div>' +
-      '<div class="container footer__note">نموذج تعليمي: تُحفظ الحجوزات على الخادم، ولا توجد بوابة دفع حقيقية.</div>' +
+      '<div class="container footer__note">© ' + new Date().getFullYear() + ' طريقي · رحلتك تبدأ من هنا.</div>' +
       '</footer>';
   }
 
@@ -631,7 +649,7 @@ const App = (function () {
     params: params, cityName: cityName, todayStr: todayStr, url: url, ticketUrl: ticketUrl,
     icon: icon, hydrateIcons: hydrateIcons,
     ready, refreshNetwork, getUser: getUser, setUser: setUser, logout: logout, requireAuth: requireAuth,
-    getBookings: getBookings, getBooking: getBooking, addBooking: addBooking, updateBooking: updateBooking,
+    getBookings: getBookings, getBooking: getBooking, addBooking: addBooking, payBooking: payBooking, updateBooking: updateBooking,
     bookingState: bookingState,
     toast: toast, modal: modal, renderStepper: renderStepper, renderSearchForm: renderSearchForm,
     ticketHtml: ticketHtml, statusBadge: statusBadge, seatTags: seatTags,

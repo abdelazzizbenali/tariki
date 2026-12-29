@@ -1,6 +1,6 @@
 // ===== المدن والرحلات الثابتة =====
 // الرحلات الثابتة تُعرض للبحث، بينما تنشئ الوكالات جداولها عبر الخادم.
-// الأسماء والأسعار الثابتة نموذج تعليمي وليست عقداً تجارياً.
+// أسماء المدن وأنواع النقل والأسعار الثابتة المستخدمة في البحث والعرض.
 
 const Data = (function () {
 
@@ -302,7 +302,7 @@ const Data = (function () {
     const nowMinutes = now.minutes;
     const trips = [];
 
-    // Built-in demo schedules keep a fresh install searchable. Agency rules
+    // Built-in schedules keep a fresh install searchable. Agency rules
     // replace them and are still the only source for agency-specific pricing.
     builtinTrips(fromId, toId, date, km, isToday, nowMinutes).forEach(function (t) { trips.push(t); });
     ruleTrips(fromId, toId, date, km, isToday, nowMinutes).forEach(function (t) { trips.push(t); });

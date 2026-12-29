@@ -586,7 +586,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 /* ===== الطباعة: عرض التذكرة فقط ===== */
 @media print {
-  .site-header, .site-footer, .stepper, .toast-box { display: none !important; }
+  .site-header, .site-footer, .stepper, .toast-box,
+  .actions-row, button, [data-close], .modal-overlay, .payment-panel,
+  .ticket__online, .no-print { display: none !important; }
 
   body { background: #fff; }
 }

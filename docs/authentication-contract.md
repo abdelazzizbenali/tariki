@@ -6,7 +6,7 @@ The browser applications are `customer/`, `agency/`, `station/`, and `admin/` at
 
 | Endpoint | Role |
 | --- | --- |
-| `api/auth.php` | Registration, unified login, session, profile, passwords, activation/recovery, and customer booking creation |
+| `api/auth.php` | Registration, unified login, session, profile, passwords, activation/recovery, customer booking creation, and owner-only card payment |
 | `api/network.php` | Public schedules and seats, customer bookings, cancellation, complaints, and settings |
 | `api/agency.php` | Agency-owned trip rules, cancellation/restoration, and agency booking views |
 | `api/management.php` | Administration and station data, account states, staff, settings, complaints, logs, payments, and boarding |
@@ -24,7 +24,7 @@ Requests use JSON and `credentials: 'same-origin'`. An invalid or suspended sess
 
 ## Booking and ticket fields
 
-Payment fields include `payment` (`cash`, `cib`, or `edahabia`), `paymentStatus` (`paid` or `unpaid`), `paidAt`, `boardedAt`, and `paymentReference` after electronic payment confirmation. The server creates the reference, price, and trusted payment state.
+Payment fields include `payment` (`cash`, `cib`, or `edahabia`), `paymentStatus` (`paid` or `unpaid`), `paidAt`, `boardedAt`, and `paymentReference` after electronic payment confirmation. The authenticated owner can submit `pay_booking` with a non-empty card number; the server accepts it, saves the payment state, reference, timestamp, and at most the last four digits, and never stores the full card number or security code. The server creates the reference, price, and trusted payment state.
 
 Customer ticket cards encode an absolute `customer/e-ticket.html?ref=...` URL in their QR code and also provide a visible fallback link. The online page requires the customer PHP session; `api/network.php` still restricts the ticket query by both `booking_ref` and `customer_id`, so a reference alone does not authorize disclosure. The displayed end of usability is the trip departure time, matching the existing upcoming/past booking state; there is no separate public expiry token or anonymous expiry policy. Station lookup accepts the URL's `ref` parameter, the legacy `TARIQI:` prefix, or the bare reference. If the QR library is unavailable, the interface falls back to an illustrative code and the visible link; camera scanning still requires browser support.
 
@@ -36,4 +36,4 @@ City identifiers such as `alger` and `oran` are shared by the interfaces. Admini
 - Agency mutations are restricted to the authenticated agency and its matching bookings.
 - Booking capacity and payment/cancellation/boarding transitions are enforced server-side with transactions and row locks.
 - Activation and recovery tokens are single-use, expire, and are stored as hashes.
-- No real payment gateway is included. Cash is collected at the station; electronic payments require administrative confirmation.
+- Cash is collected at the station. Electronic payments are completed by the authenticated booking owner through `pay_booking`; administrative confirmation remains available for existing staff workflows.

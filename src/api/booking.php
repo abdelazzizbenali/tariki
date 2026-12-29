@@ -528,8 +528,7 @@ function booking_create(PDO $db, array $customer, array $input): array
         $total = round($subtotal + $fee, 2);
         $ref = booking_new_ref($db);
         $createdAt = date(DATE_ATOM);
-        // New electronic payments are not marked paid by the browser. A staff/admin
-        // receipt or a real payment gateway must confirm them later.
+        // Electronic bookings start unpaid; the owner can complete payment from confirmation.
         $booking = [
             'ref' => $ref,
             'status' => 'confirmed',
@@ -552,6 +551,72 @@ function booking_create(PDO $db, array $customer, array $input): array
             (int)$customer['customer_id'],
             json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
+        $db->commit();
+        return $booking;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+}
+
+function booking_pay(PDO $db, array $customer, array $input): array
+{
+    $ref = isset($input['ref']) && is_scalar($input['ref']) ? trim((string)$input['ref']) : '';
+    $cardNumber = isset($input['cardNumber']) && is_scalar($input['cardNumber']) ? trim((string)$input['cardNumber']) : '';
+    if ($ref === '' || mb_strlen($ref) > 80) {
+        booking_fail(422, 'مرجع الحجز غير صالح.', 'invalid_booking');
+    }
+    // The payment flow accepts any non-empty card number. Only a short suffix is
+    // retained for the owner's receipt; the full number and security code are not stored.
+    if ($cardNumber === '' || mb_strlen($cardNumber) > 128) {
+        booking_fail(422, 'أدخل رقم البطاقة.', 'invalid_card');
+    }
+
+    $db->beginTransaction();
+    try {
+        $q = api_prepare($db, 'SELECT booking_json FROM agency_bookings WHERE booking_ref=? AND customer_id=? FOR UPDATE');
+        $q->execute([$ref, (int)$customer['customer_id']]);
+        $raw = $q->fetchColumn();
+        if (!$raw) {
+            booking_fail(404, 'الحجز غير موجود.');
+        }
+        $booking = json_decode((string)$raw, true);
+        if (!is_array($booking)) {
+            booking_fail(404, 'الحجز غير موجود.');
+        }
+        if (($booking['status'] ?? '') === 'cancelled') {
+            booking_fail(409, 'لا يمكن الدفع لحجز ملغى.');
+        }
+        if (!in_array($booking['payment'] ?? '', ['cib', 'edahabia'], true)) {
+            booking_fail(422, 'طريقة الدفع المختارة لا تدعم الدفع الإلكتروني.', 'invalid_payment');
+        }
+        if (($booking['status'] ?? '') !== 'confirmed') {
+            booking_fail(409, 'لا يمكن إتمام الدفع لحجز في حالته الحالية.');
+        }
+        // Repeating a submission is safe and returns the already saved payment.
+        if (($booking['paymentStatus'] ?? '') === 'paid') {
+            $db->commit();
+            return $booking;
+        }
+
+        $digits = preg_replace('/\D+/', '', $cardNumber);
+        $booking['paymentStatus'] = 'paid';
+        $booking['paidAt'] = date(DATE_ATOM);
+        $booking['paidBy'] = 'customer';
+        $booking['paymentReference'] = 'PAY-' . strtoupper(api_random_token(8));
+        if ($digits !== '') {
+            $booking['paymentCardLast4'] = substr($digits, -4);
+        } else {
+            unset($booking['paymentCardLast4']);
+        }
+        api_prepare($db, 'UPDATE agency_bookings SET booking_json=? WHERE booking_ref=? AND customer_id=?')
+            ->execute([
+                json_encode($booking, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                $ref,
+                (int)$customer['customer_id'],
+            ]);
         $db->commit();
         return $booking;
     } catch (Throwable $e) {
