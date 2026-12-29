@@ -73,7 +73,7 @@ function renderConfirmation(booking) {
       '<h1>تم تأكيد حجزك</h1>' +
       '<p>رقم الحجز <strong dir="ltr">' + App.esc(booking.ref) + '</strong>. احتفظ بالتذكرة وأبرزها عند الصعود.</p>' +
     '</div>' +
-    App.ticketHtml(booking) +
+    App.ticketHtml(booking, { showPayment: false }) +
     '<div class="notice confirmation-notice" style="margin-top:18px">' + App.icon('info', 18) +
       '<span>' + App.esc(notice) + '</span></div>' +
     confirmationPaymentPanel(booking) +

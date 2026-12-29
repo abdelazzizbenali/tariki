@@ -97,10 +97,16 @@ function card(b) {
 function viewTicket(ref) {
   const b = App.getBooking(ref);
   if (!b) return;
+  const state = App.bookingState(b);
   App.modal({
     title: 'تذكرة الرحلة',
     wide: true,
-    body: App.ticketHtml(b),
+    className: 'modal-overlay--ticket',
+    bodyClass: 'ticket-modal-open',
+    body: App.ticketHtml(b, {
+      collapsed: state === 'upcoming',
+      showPayment: true
+    }),
     actions: [
       { label: 'طباعة', className: 'btn--outline', keepOpen: true, onClick: function () { window.print(); } },
       { label: 'إغلاق', className: 'btn--primary' }
