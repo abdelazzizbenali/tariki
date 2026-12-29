@@ -453,6 +453,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 .ticket__ref { font-weight: 800; letter-spacing: 1px; direction: ltr; }
 
+.ticket__online { color: var(--link); font-size: 0.78rem; text-decoration: underline; }
+
 .pseudo-code { width: 120px; height: 120px; padding: 8px; border-radius: 12px; background: var(--surface); color: var(--text); }
 
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
