@@ -264,7 +264,8 @@ const App = (function () {
   // ----- النوافذ المنبثقة -----
   function modal(options) {
     const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay';
+    const bodyClass = options.bodyClass || '';
+    overlay.className = 'modal-overlay' + (options.className ? ' ' + options.className : '');
     overlay.innerHTML =
       '<div class="modal ' + (options.wide ? 'modal--wide' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(options.title || '') + '">' +
         '<div class="modal__head"><h2 class="modal__title">' + esc(options.title || '') + '</h2>' +
@@ -274,6 +275,7 @@ const App = (function () {
       '</div>';
     document.body.appendChild(overlay);
     document.body.classList.add('no-scroll');
+    if (bodyClass) document.body.classList.add(bodyClass);
 
     const body = overlay.querySelector('.modal__body');
     if (typeof options.body === 'string') body.innerHTML = options.body; else if (options.body) body.appendChild(options.body);
@@ -281,6 +283,7 @@ const App = (function () {
     function close() {
       overlay.remove();
       document.body.classList.remove('no-scroll');
+      if (bodyClass) document.body.classList.remove(bodyClass);
       document.removeEventListener('keydown', onKey);
     }
     function onKey(e) { if (e.key === 'Escape') close(); }
@@ -570,11 +573,41 @@ const App = (function () {
   }
 
   // رسم التذكرة
-  function ticketHtml(b) {
+  function ticketHtml(b, options) {
+    options = options || {};
     const t = b.trip;
     const cfg = Data.TYPES[t.type];
     const state = bookingState(b);
-    return '<article class="ticket' + (state === 'cancelled' ? ' ticket--cancelled' : '') + '">' +
+    // Upcoming tickets start as a compact route/QR preview. The full details
+    // are rendered only after the owner opens the electronic ticket.
+    const collapsed = options.collapsed === true && state === 'upcoming';
+    const showOpen = options.showOpen !== false;
+    const openUrl = options.openUrl || ticketUrl(b.ref);
+    const electronicUnpaid = (b.payment === 'cib' || b.payment === 'edahabia') &&
+      b.paymentStatus !== 'paid' && state !== 'cancelled';
+    const openControl = showOpen
+      ? (state === 'upcoming'
+        ? '<a class="btn btn--primary btn--sm ticket__online no-print" href="' + esc(openUrl) + '">فتح التذكرة الإلكترونية</a>'
+        : '<a class="ticket__online" href="' + esc(openUrl) + '">فتح التذكرة الإلكترونية</a>')
+      : '';
+    const paymentControl = options.showPayment !== false && electronicUnpaid
+      ? '<div class="ticket__actions no-print"><a class="btn btn--primary" href="' +
+        esc(url('customer/confirmation.html?ref=' + encodeURIComponent(String(b.ref || '')))) +
+        '">' + icon('wallet', 18) + ' إتمام الدفع</a></div>'
+      : '';
+    const details = collapsed ? '' :
+      '<dl class="ticket__info">' +
+        '<div><dt>التاريخ</dt><dd>' + esc(formatDate(t.date)) + '</dd></div>' +
+        '<div><dt>الدرجة</dt><dd>' + esc(t.className) + '</dd></div>' +
+        '<div><dt>المقاعد</dt><dd>' + seatTags(b.seats) + '</dd></div>' +
+        '<div><dt>الإجمالي</dt><dd>' + esc(price(b.total)) + '</dd></div>' +
+        '<div><dt>الدفع</dt><dd>' + paymentText(b) + '</dd></div>' +
+        (b.boardedAt ? '<div><dt>الصعود</dt><dd>تم الصعود ✓</dd></div>' : '') +
+      '</dl>' +
+      '<div class="ticket__pax"><h3>الركاب</h3><ul>' + b.passengers.map(function (p) {
+        return '<li><span>' + esc(p.name) + '</span><span class="muted">مقعد ' + esc(p.seat) + '</span></li>';
+      }).join('') + '</ul></div>';
+    return '<article class="ticket' + (state === 'cancelled' ? ' ticket--cancelled' : '') + (collapsed ? ' ticket--collapsed' : '') + '">' +
       '<div class="ticket__main">' +
         '<div class="ticket__top"><span class="ticket__type">' + icon(cfg.icon, 20) + ' ' + cfg.label + ' · ' + esc(t.operator) + '</span>' + statusBadge(state) + '</div>' +
         '<div class="ticket__route">' +
@@ -582,25 +615,15 @@ const App = (function () {
           '<div class="ticket__line" aria-hidden="true"><span>' + esc(duration(t.duration)) + '</span></div>' +
           '<div><strong>' + esc(time(t.arrive)) + '</strong><span>' + esc(cityName(t.to)) + '</span></div>' +
         '</div>' +
-        '<dl class="ticket__info">' +
-          '<div><dt>التاريخ</dt><dd>' + esc(formatDate(t.date)) + '</dd></div>' +
-          '<div><dt>الدرجة</dt><dd>' + esc(t.className) + '</dd></div>' +
-          '<div><dt>المقاعد</dt><dd>' + seatTags(b.seats) + '</dd></div>' +
-          '<div><dt>الإجمالي</dt><dd>' + esc(price(b.total)) + '</dd></div>' +
-          '<div><dt>الدفع</dt><dd>' + paymentText(b) + '</dd></div>' +
-          (b.boardedAt ? '<div><dt>الصعود</dt><dd>تم الصعود ✓</dd></div>' : '') +
-        '</dl>' +
-        '<div class="ticket__pax"><h3>الركاب</h3><ul>' + b.passengers.map(function (p) {
-          return '<li><span>' + esc(p.name) + '</span><span class="muted">مقعد ' + esc(p.seat) + '</span></li>';
-        }).join('') + '</ul></div>' +
+        details +
       '</div>' +
       '<div class="ticket__side">' +
         qrCode(b.ref) +
         '<span class="ticket__ref">' + esc(b.ref) + '</span>' +
-        '<a class="ticket__online" href="' + esc(ticketUrl(b.ref)) + '">فتح التذكرة الإلكترونية</a>' +
+        openControl +
         '<small>اعرض الرمز أو المرجع عند الصعود</small>' +
       '</div>' +
-    '</article>';
+    '</article>' + paymentControl;
   }
 
   function networkEndpoint() {

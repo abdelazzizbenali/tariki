@@ -39,5 +39,6 @@
 }
 
 @media print {
-  .actions-row, .payment-panel, button, [data-close], .modal-overlay { display: none !important; }
+  .actions-row, .payment-panel, button, [data-close], .modal__head,
+  .modal__actions, .ticket__actions, .no-print { display: none !important; }
 }
